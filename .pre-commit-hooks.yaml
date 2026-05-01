@@ -1,0 +1,16 @@
+- id: validate-cpc
+  name: Code Covenant — validate CPC headers
+  description: >-
+    Scan the repository for Python or TypeScript files with missing or
+    malformed CPC headers. Fails the commit if any file is missing a
+    file-level CPC, or if any parsed CPC has missing required fields,
+    placeholder values, invalid authority / risk_level / source_basis
+    / language, or a module path that does not match its file path.
+  entry: code-covenant-validate-cpc
+  language: python
+  pass_filenames: false
+  always_run: true
+  types: [python]
+  # Consumers can override the scan root by adding `args: ["src"]` in
+  # their .pre-commit-config.yaml; otherwise the current working dir
+  # is scanned.

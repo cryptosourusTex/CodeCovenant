@@ -1,0 +1,34 @@
+    # ╔══════════════════════════════════════════════════════════════╗
+    # ║ CPC: Code Purpose Contract                                   ║
+    # ╠══════════════════════════════════════════════════════════════╣
+    # ║ module:       <parent.module.ClassName.method_name>          ║
+    # ║ purpose:      <What this function does, one sentence.>       ║
+    # ║                                                              ║
+    # ║ inputs:                                                      ║
+    # ║   - <param_name>: <type>                                     ║
+    # ║                                                              ║
+    # ║ outputs:                                                     ║
+    # ║   - <return_description>: <type>                             ║
+    # ║                                                              ║
+    # ║ constraints:                                                 ║
+    # ║   - <invariant the implementation must keep>                 ║
+    # ║                                                              ║
+    # ║ invariants:                                                  ║
+    # ║   - <pre/post condition>                                     ║
+    # ║                                                              ║
+    # ║ side_effects:                                                ║
+    # ║   - None                                                     ║
+    # ║                                                              ║
+    # ║ forbidden_changes:                                           ║
+    # ║   - Do not change the signature without updating callers.    ║
+    # ║                                                              ║
+    # ║ optimization_targets:                                        ║
+    # ║   - [clarity] <one line>                                     ║
+    # ║                                                              ║
+    # ║ risk_level:   low                                            ║
+    # ║ authority:    draft                                          ║
+    # ║ source_basis: implementation_draft                           ║
+    # ║ language:     python                                         ║
+    # ║ cohort:       <cohort>                                       ║
+    # ║ super_cohort: <super_cohort>                                 ║
+    # ╚══════════════════════════════════════════════════════════════╝

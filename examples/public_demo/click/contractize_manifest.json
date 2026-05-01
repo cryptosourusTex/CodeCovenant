@@ -1,0 +1,236 @@
+{
+  "version": "1.0",
+  "super_cohort": "click_suite",
+  "source": "/private/tmp/cc_public_demo/click",
+  "mode": "annotate",
+  "total_files": 17,
+  "total_cpcs": 543,
+  "files": [
+    {
+      "path": "/private/tmp/cc_public_demo/click/__init__.py",
+      "module_prefix": "__init__",
+      "section_count": 1,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/__init__.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/_compat.py",
+      "module_prefix": "_compat",
+      "section_count": 46,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/_compat.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 622 lines (limit 300)",
+        "FUNCTION_TOO_LONG: open_stream is 79 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/_termui_impl.py",
+      "module_prefix": "_termui_impl",
+      "section_count": 31,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/_termui_impl.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 852 lines (limit 300)",
+        "FUNCTION_TOO_LONG: __init__ is 70 lines",
+        "FUNCTION_TOO_LONG: _pipepager is 94 lines",
+        "FUNCTION_TOO_LONG: open_url is 69 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/_textwrap.py",
+      "module_prefix": "_textwrap",
+      "section_count": 4,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/_textwrap.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/_utils.py",
+      "module_prefix": "_utils",
+      "section_count": 2,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/_utils.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/_winconsole.py",
+      "module_prefix": "_winconsole",
+      "section_count": 23,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/_winconsole.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/core.py",
+      "module_prefix": "core",
+      "section_count": 127,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/core.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 3415 lines (limit 300)",
+        "FUNCTION_TOO_LONG: __init__ is 169 lines",
+        "FUNCTION_TOO_LONG: invoke is 57 lines",
+        "FUNCTION_TOO_LONG: main is 112 lines",
+        "FUNCTION_TOO_LONG: invoke is 67 lines",
+        "FUNCTION_TOO_LONG: __init__ is 70 lines",
+        "FUNCTION_TOO_LONG: type_cast_value is 55 lines",
+        "FUNCTION_TOO_LONG: process_value is 65 lines",
+        "FUNCTION_TOO_LONG: handle_parse_result is 65 lines",
+        "FUNCTION_TOO_LONG: __init__ is 156 lines",
+        "FUNCTION_TOO_LONG: _parse_decls is 54 lines",
+        "FUNCTION_TOO_LONG: get_help_extra is 83 lines",
+        "FUNCTION_TOO_LONG: consume_value is 63 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/decorators.py",
+      "module_prefix": "decorators",
+      "section_count": 13,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/decorators.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 551 lines (limit 300)",
+        "FUNCTION_TOO_LONG: command is 88 lines",
+        "FUNCTION_TOO_LONG: version_option is 104 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/exceptions.py",
+      "module_prefix": "exceptions",
+      "section_count": 31,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/exceptions.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 308 lines (limit 300)"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/formatting.py",
+      "module_prefix": "formatting",
+      "section_count": 17,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/formatting.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 301 lines (limit 300)",
+        "FUNCTION_TOO_LONG: wrap_text is 71 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/globals.py",
+      "module_prefix": "globals",
+      "section_count": 4,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/globals.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/parser.py",
+      "module_prefix": "parser",
+      "section_count": 24,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/parser.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 532 lines (limit 300)",
+        "FUNCTION_TOO_LONG: _unpack_args is 58 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/shell_completion.py",
+      "module_prefix": "shell_completion",
+      "section_count": 32,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/shell_completion.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 667 lines (limit 300)",
+        "FUNCTION_TOO_LONG: _resolve_context is 59 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/termui.py",
+      "module_prefix": "termui",
+      "section_count": 17,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/termui.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 883 lines (limit 300)",
+        "FUNCTION_TOO_LONG: prompt is 112 lines",
+        "FUNCTION_TOO_LONG: confirm is 62 lines",
+        "FUNCTION_TOO_LONG: progressbar is 157 lines",
+        "FUNCTION_TOO_LONG: style is 127 lines",
+        "FUNCTION_TOO_LONG: edit is 56 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/testing.py",
+      "module_prefix": "testing",
+      "section_count": 36,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/testing.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 577 lines (limit 300)",
+        "FUNCTION_TOO_LONG: isolation is 152 lines",
+        "FUNCTION_TOO_LONG: invoke is 112 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/types.py",
+      "module_prefix": "types",
+      "section_count": 85,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/types.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 1209 lines (limit 300)",
+        "FUNCTION_TOO_LONG: convert is 72 lines",
+        "FUNCTION_TOO_LONG: convert_type is 58 lines"
+      ],
+      "errors": []
+    },
+    {
+      "path": "/private/tmp/cc_public_demo/click/utils.py",
+      "module_prefix": "utils",
+      "section_count": 33,
+      "annotated_path": "/private/tmp/cc_public_demo/contractize/annotated/utils.py",
+      "ast_preserved": true,
+      "compile_ok": true,
+      "warnings": [
+        "FILE_TOO_LONG: 627 lines (limit 300)",
+        "FUNCTION_TOO_LONG: echo is 101 lines",
+        "FUNCTION_TOO_LONG: _detect_program_name is 53 lines"
+      ],
+      "errors": []
+    }
+  ]
+}

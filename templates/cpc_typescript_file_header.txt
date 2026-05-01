@@ -1,0 +1,36 @@
+/**
+ * ╔══════════════════════════════════════════════════════════════╗
+ * ║ CPC: Code Purpose Contract                                   ║
+ * ╠══════════════════════════════════════════════════════════════╣
+ * ║ module:       <dotted.path.matching.this.file>               ║
+ * ║ purpose:      <One to three sentences.>                      ║
+ * ║                                                              ║
+ * ║ inputs:                                                      ║
+ * ║   - <typed input 1>                                          ║
+ * ║                                                              ║
+ * ║ outputs:                                                     ║
+ * ║   - <typed output 1>                                         ║
+ * ║                                                              ║
+ * ║ constraints:                                                 ║
+ * ║   - <hard rule optimization must not violate>                ║
+ * ║                                                              ║
+ * ║ invariants:                                                  ║
+ * ║   - <fact that holds before and after every call>            ║
+ * ║                                                              ║
+ * ║ side_effects:                                                ║
+ * ║   - None                                                     ║
+ * ║                                                              ║
+ * ║ forbidden_changes:                                           ║
+ * ║   - <rename/remove/breaking change that is blocked>          ║
+ * ║                                                              ║
+ * ║ optimization_targets:                                        ║
+ * ║   - [clarity] <one line description>                         ║
+ * ║                                                              ║
+ * ║ risk_level:   <low|medium|high|critical>                     ║
+ * ║ authority:    draft                                          ║
+ * ║ source_basis: implementation_draft                           ║
+ * ║ language:     typescript                                     ║
+ * ║ cohort:       <nearest functional grouping>                  ║
+ * ║ super_cohort: <top level grouping>                           ║
+ * ╚══════════════════════════════════════════════════════════════╝
+ */
