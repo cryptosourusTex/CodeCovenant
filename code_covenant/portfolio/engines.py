@@ -291,6 +291,27 @@ def make_engine(
         return ClaudeCodeEngine(
             command_template=command_template, output_mode=mode
         )
+    if kind == "model":
+        # The model-driven engine. From the factory/CLI it is backed by a real
+        # LLM CLI (via ClaudeCodeEngine) — no fake default template. For the
+        # offline/deterministic verifier, construct ModelEngine directly with an
+        # in-process proposer (see portfolio.model_engine).
+        if not command_template:
+            raise ValueError(
+                "model engine requires a command_template (the LLM CLI that "
+                "drives proposals); for an offline/deterministic proposer, "
+                "construct ModelEngine(proposer=...) directly"
+            )
+        from code_covenant.portfolio.model_engine import (
+            ModelEngine,
+            llm_cli_proposer,
+        )
+
+        mode = output_mode or "stdout"
+        return ModelEngine(
+            proposer=llm_cli_proposer(command_template, output_mode=mode),
+            prompt_label="model-cli",
+        )
     raise ValueError(f"unknown engine kind: {kind!r}")
 
 

@@ -3,8 +3,17 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
+
+# The interpreter path can contain spaces (e.g. a venv under
+# "Application Support/"). ShellEngine shlex.split()s its command template, so an
+# unquoted `sys.executable` gets torn into two argv entries and the engine
+# subprocess never runs — the sole source of this suite's historical
+# environment-dependent flakiness. Quoting it is a determinism fix, not a
+# behaviour change: the assertions below are unchanged.
+_PY = shlex.quote(sys.executable)
 
 import pytest
 
@@ -221,7 +230,7 @@ def test_run_lab_end_to_end(tmp_path: Path):
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
         command_template=(
-            f"{sys.executable} {optimizer} --before {{before}} --after {{after}}"
+            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
         )
     )
     config = LabConfig(
@@ -247,7 +256,7 @@ def test_run_lab_writes_lab_report_content(tmp_path: Path):
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
         command_template=(
-            f"{sys.executable} {optimizer} --before {{before}} --after {{after}}"
+            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
         )
     )
     config = LabConfig(
@@ -272,7 +281,7 @@ def test_run_lab_champion_state_reflects_merges(tmp_path: Path):
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
         command_template=(
-            f"{sys.executable} {optimizer} --before {{before}} --after {{after}}"
+            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
         )
     )
     config = LabConfig(
@@ -310,7 +319,7 @@ def test_cli_piranha_runs_with_confirmation(tmp_path: Path, capsys):
         "--sandbox-root", str(tmp_path / "sbx"),
         "--i-understand-piranha-is-destructive",
         "--engine-command",
-        f"{sys.executable} {optimizer} --before {{before}} --after {{after}}",
+        f"{_PY} {optimizer} --before {{before}} --after {{after}}",
         "--rounds", "1",
         "--duration", "5",
         "--max-attempts-per-round", "1",

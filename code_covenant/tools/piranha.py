@@ -19,7 +19,8 @@
 # ║ constraints:                                                 ║
 # ║   - Must refuse to run without the confirmation flag         ║
 # ║   - Must reject sandbox roots that overlap the source        ║
-# ║   - Must only support shell engines from the CLI today       ║
+# ║   - Non-'shell' engines require an explicit --engine-command;║
+# ║     no engine bypasses the gate or the confirmation flag     ║
 # ║                                                              ║
 # ║ invariants:                                                  ║
 # ║   - piranha_lab_report.md is always written on success       ║
@@ -83,8 +84,20 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow the source to be a git repo root (default: refuse).",
     )
-    parser.add_argument("--engine", choices=["shell"], default="shell")
-    parser.add_argument("--engine-command", default="", help="Shell engine template.")
+    parser.add_argument(
+        "--engine",
+        choices=["shell", "model", "codex", "claude-code"],
+        default="shell",
+        help="Proposal engine. 'model' is the model-driven engine (backed by an "
+        "LLM CLI given via --engine-command). No engine bypasses the gate or the "
+        "confirmation flag.",
+    )
+    parser.add_argument(
+        "--engine-command",
+        default="",
+        help="Command template for the shell/model/codex/claude-code engines "
+        "(required for all non-'shell' engines too). No fake default is shipped.",
+    )
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--duration", type=float, default=60.0)
     parser.add_argument("--max-attempts-per-round", type=int, default=None)
