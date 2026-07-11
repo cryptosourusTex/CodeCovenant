@@ -1,13 +1,11 @@
 # Code Covenant
 
-**Status:** Pre-alpha. Private development. Not for public release.
+**Status:** v0.1.0-dev. Publication gate passed — see
+[`docs/PUBLICATION_CRITERIA.md`](docs/PUBLICATION_CRITERIA.md).
 
 Code Covenant is a governance layer for agentic coding. Before an AI agent changes
 code, the code should have a contract. After the agent changes code, the system
 should prove whether the contract survived.
-
-This repository is not ready for public release. See
-[`docs/PUBLICATION_CRITERIA.md`](docs/PUBLICATION_CRITERIA.md) for the gate.
 
 ## What's built (Phases 0–11)
 
