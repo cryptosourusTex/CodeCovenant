@@ -69,6 +69,8 @@ from code_covenant.portfolio.engines import Engine
 from code_covenant.portfolio.runner import PortfolioConfig, run_portfolio
 from code_covenant.portfolio.scope import ScopeFilter
 
+from .policy import RISK_ORDER, UtilityPolicy
+
 
 @dataclass
 class LabConfig:
@@ -89,6 +91,9 @@ class LabConfig:
     allow_repo_root: bool = False
     require_metric_improvement: bool = False
     minimize_metrics: frozenset[str] = field(default_factory=frozenset)
+    utility_policy: UtilityPolicy | None = None
+    require_process_confinement: bool = True
+    allow_engine_network: bool = False
 
 
 @dataclass
@@ -111,9 +116,23 @@ class LabResult:
 def run_lab(config: LabConfig) -> LabResult:
     """Execute every lab round against a freshly-materialised sandbox."""
     if not config.confirm_sandbox_destructive:
-        raise SandboxError(
-            "Piranha Lab refused to run: set confirm_sandbox_destructive=True"
+        raise SandboxError("Piranha Lab refused to run: set confirm_sandbox_destructive=True")
+    if (
+        config.utility_policy is not None
+        and config.utility_policy.require_tests
+        and not config.test_command
+    ):
+        raise SandboxError("Piranha utility mode requires an immutable --test-command")
+    if _effective_confinement(config):
+        from code_covenant.piranha.execution import (
+            ConfinementError,
+            require_confinement_backend,
         )
+
+        try:
+            require_confinement_backend()
+        except ConfinementError as exc:
+            raise SandboxError(str(exc)) from exc
     layout = materialize_sandbox(
         SandboxConfig(
             source_root=config.source_root,
@@ -136,9 +155,14 @@ def run_lab(config: LabConfig) -> LabResult:
     total_attempts = len(ledger)
     total_merges = sum(1 for row in ledger if row.get("merged"))
     report_path = _write_report(
-        layout, config, champions, lineage,
-        started=started, ended=ended,
-        total_attempts=total_attempts, total_merges=total_merges,
+        layout,
+        config,
+        champions,
+        lineage,
+        started=started,
+        ended=ended,
+        total_attempts=total_attempts,
+        total_merges=total_merges,
     )
     return LabResult(
         layout=layout,
@@ -170,7 +194,7 @@ def _run_round(
         duration_s=config.duration_s,
         max_attempts=config.max_attempts_per_round,
         merge_mode="auto",
-        scope=config.scope,
+        scope=_effective_scope(config),
         test_command=config.test_command,
         benchmark_command=config.benchmark_command,
         require_metric_improvement=config.require_metric_improvement,
@@ -178,6 +202,10 @@ def _run_round(
         gate_timeout_s=config.gate_timeout_s,
         engine_timeout_s=config.engine_timeout_s,
         benchmark_history_path=layout.benchmark_history_path,
+        project_cwd=layout.src,
+        utility_policy=config.utility_policy,
+        require_process_confinement=_effective_confinement(config),
+        allow_engine_network=config.allow_engine_network,
     )
     validate_contained(portfolio_config.output_dir, layout.root)
     result = run_portfolio(portfolio_config)
@@ -212,6 +240,10 @@ def _write_report(
         f"- **Rounds:**  {config.rounds}",
         f"- **Attempts:** {total_attempts}",
         f"- **Merges:**  {total_merges}",
+        f"- **Utility policy:** {'enabled' if config.utility_policy else 'legacy'}",
+        f"- **Utility max risk:** {_utility_policy_value(config, 'max_risk')}",
+        f"- **Required utility metrics:** {_required_metrics(config)}",
+        f"- **Process confinement:** {_effective_confinement(config)}",
         "",
         "## Champion state",
         f"- targets tracked: {summary.get('targets', 0)}",
@@ -255,3 +287,41 @@ def _per_target_lines(per_target: dict[str, int]) -> list[str]:
 
 def _iso_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _effective_confinement(config: LabConfig) -> bool:
+    return config.require_process_confinement or bool(
+        config.utility_policy and config.utility_policy.require_process_confinement
+    )
+
+
+def _utility_policy_value(config: LabConfig, name: str) -> str:
+    if config.utility_policy is None:
+        return "n/a"
+    return str(getattr(config.utility_policy, name))
+
+
+def _required_metrics(config: LabConfig) -> str:
+    if config.utility_policy is None:
+        return "n/a"
+    return ", ".join(sorted(config.utility_policy.required_metrics))
+
+
+def _effective_scope(config: LabConfig) -> ScopeFilter | None:
+    if config.utility_policy is None:
+        return config.scope
+    current = config.scope or ScopeFilter()
+    requested_max = current.max_risk
+    if requested_max is not None and requested_max not in RISK_ORDER:
+        raise SandboxError(f"unknown maximum risk: {requested_max!r}")
+    max_risk = config.utility_policy.max_risk
+    if requested_max is not None and RISK_ORDER[requested_max] < RISK_ORDER[max_risk]:
+        max_risk = requested_max
+    return ScopeFilter(
+        modules=list(current.modules),
+        cohorts=list(current.cohorts),
+        super_cohorts=list(current.super_cohorts),
+        authorities=list(current.authorities),
+        max_risk=max_risk,
+        min_risk=current.min_risk,
+    )

@@ -18,7 +18,8 @@
 # ║                                                              ║
 # ║ constraints:                                                 ║
 # ║   - Must never raise; failures go into EngineResult.error    ║
-# ║   - Must write ONLY under ctx.workdir (blast-radius parity)  ║
+# ║   - Built-in scratch writes stay under ctx.workdir           ║
+# ║   - Embedded proposers are trusted control-plane code        ║
 # ║   - Must respect the configured timeout                      ║
 # ║                                                              ║
 # ║ invariants:                                                  ║
@@ -31,7 +32,7 @@
 # ║                                                              ║
 # ║ forbidden_changes:                                           ║
 # ║   - Do not let the engine touch the gate or champion table   ║
-# ║   - Do not write outside ctx.workdir                         ║
+# ║   - Do not describe embedded callables as process-confined   ║
 # ║   - Do not ship a fake default command_template              ║
 # ║                                                              ║
 # ║ optimization_targets:                                        ║
@@ -51,7 +52,7 @@ from __future__ import annotations
 
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable
 
 from code_covenant.portfolio.engines import (
@@ -71,10 +72,10 @@ Proposer = Callable[[EngineContext], str]
 class ModelEngine:
     """A model-driven Engine: it *thinks* (via `proposer`) about a mutation of
     `ctx.before_source` and returns it as a candidate. It sits strictly BELOW the
-    lab's sandbox/safety guards (run_lab → run_portfolio → engine.propose) and
-    inherits S1–S4 for free by (a) writing scratch only under ``ctx.workdir`` and
-    (b) never raising. It proposes; the portfolio gate decides merge/reject/review
-    and the champion table records the winner — the engine never touches either.
+    lab's path guards (run_lab → run_portfolio → engine.propose). Subprocess
+    proposers must also honor EngineContext.require_confinement; path containment
+    alone is not process isolation. It proposes; the portfolio gate decides
+    merge/reject/review and the champion table records the winner.
     """
 
     proposer: Proposer
@@ -92,19 +93,21 @@ class ModelEngine:
             # under ctx.workdir — before.py, cpc.json, program.md (and after.py
             # below). No path outside the workdir is ever touched.
             (ctx.workdir / "before.py").write_text(ctx.before_source, encoding="utf-8")
-            (ctx.workdir / "cpc.json").write_text(
-                json.dumps(ctx.cpc, indent=2), encoding="utf-8")
+            (ctx.workdir / "cpc.json").write_text(json.dumps(ctx.cpc, indent=2), encoding="utf-8")
             (ctx.workdir / "program.md").write_text(ctx.program, encoding="utf-8")
             after = self.proposer(ctx)
         except Exception as exc:  # noqa: BLE001 — never raise past here (S3 depends on it)
             return EngineResult(
-                ok=False, after_source=None,
+                ok=False,
+                after_source=None,
                 duration_s=time.perf_counter() - start,
-                error=f"model engine failed: {exc!r}", prompt_id=pid,
+                error=f"model engine failed: {exc!r}",
+                prompt_id=pid,
             )
         if not isinstance(after, str) or not after:
             return EngineResult(
-                ok=False, after_source=None,
+                ok=False,
+                after_source=None,
                 duration_s=time.perf_counter() - start,
                 error="model engine returned empty or non-string output",
                 prompt_id=pid,
@@ -114,12 +117,15 @@ class ModelEngine:
         except OSError:
             pass  # scratch write is best-effort; the return value is authoritative
         return EngineResult(
-            ok=True, after_source=after,
-            duration_s=time.perf_counter() - start, prompt_id=pid,
+            ok=True,
+            after_source=after,
+            duration_s=time.perf_counter() - start,
+            prompt_id=pid,
         )
 
 
 # --- in-process deterministic proposers (offline; for the verifier + embedding) --
+
 
 def strip_lines_proposer(marker: str) -> Proposer:
     """A conservative, deterministic proposer: drop every source line containing
@@ -127,8 +133,7 @@ def strip_lines_proposer(marker: str) -> Proposer:
     lines are inert — the perfect *plantable* improvement for the verifier."""
 
     def _propose(ctx: EngineContext) -> str:
-        kept = [ln for ln in ctx.before_source.splitlines(keepends=True)
-                if marker not in ln]
+        kept = [ln for ln in ctx.before_source.splitlines(keepends=True) if marker not in ln]
         return "".join(kept)
 
     return _propose
@@ -166,6 +171,7 @@ class SequenceProposer:
 
 # --- production proposer: a real LLM CLI via the existing adapters ---------------
 
+
 def llm_cli_proposer(
     command_template: str,
     *,
@@ -184,15 +190,18 @@ def llm_cli_proposer(
     def _propose(ctx: EngineContext) -> str:
         from code_covenant.portfolio.llm_engines import ClaudeCodeEngine
 
-        inner = ClaudeCodeEngine(
-            command_template=command_template, output_mode=output_mode)
+        inner = ClaudeCodeEngine(command_template=command_template, output_mode=output_mode)
         sub_ctx = EngineContext(
             target_path=ctx.target_path,
             before_source=ctx.before_source,
             cpc=ctx.cpc,
             program=ctx.program,
-            workdir=ctx.workdir / subdir,   # stays under ctx.workdir
+            workdir=ctx.workdir / subdir,  # stays under ctx.workdir
             timeout_s=ctx.timeout_s,
+            attempt_index=ctx.attempt_index,
+            feedback=ctx.feedback,
+            require_confinement=ctx.require_confinement,
+            allow_network=ctx.allow_network,
         )
         result = inner.propose(sub_ctx)
         if not result.ok or not result.after_source:

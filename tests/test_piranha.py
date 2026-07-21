@@ -4,16 +4,9 @@ from __future__ import annotations
 
 import json
 import shlex
+import subprocess
 import sys
 from pathlib import Path
-
-# The interpreter path can contain spaces (e.g. a venv under
-# "Application Support/"). ShellEngine shlex.split()s its command template, so an
-# unquoted `sys.executable` gets torn into two argv entries and the engine
-# subprocess never runs — the sole source of this suite's historical
-# environment-dependent flakiness. Quoting it is a determinism fix, not a
-# behaviour change: the assertions below are unchanged.
-_PY = shlex.quote(sys.executable)
 
 import pytest
 
@@ -28,6 +21,14 @@ from code_covenant.piranha.sandbox import (
 )
 from code_covenant.portfolio.engines import ShellEngine
 from code_covenant.tools.piranha import main as cli_main
+
+# The interpreter path can contain spaces (e.g. a venv under
+# "Application Support/"). ShellEngine shlex.split()s its command template, so an
+# unquoted `sys.executable` gets torn into two argv entries and the engine
+# subprocess never runs — the sole source of this suite's historical
+# environment-dependent flakiness. Quoting it is a determinism fix, not a
+# behaviour change: the assertions below are unchanged.
+_PY = shlex.quote(sys.executable)
 
 
 def _cpc_block(module: str) -> str:
@@ -113,9 +114,7 @@ def test_validate_contained_rejects_outside(tmp_path: Path):
 def test_materialize_sandbox_copies_source(tmp_path: Path):
     source = _seed_source(tmp_path)
     sandbox = tmp_path / "sbx"
-    layout = materialize_sandbox(
-        SandboxConfig(source_root=source, sandbox_root=sandbox)
-    )
+    layout = materialize_sandbox(SandboxConfig(source_root=source, sandbox_root=sandbox))
     assert layout.src.exists()
     assert (layout.src / "alpha.py").exists()
     assert layout.root == sandbox.resolve()
@@ -126,18 +125,14 @@ def test_materialize_sandbox_copies_source(tmp_path: Path):
 def test_materialize_sandbox_refuses_overlapping_roots(tmp_path: Path):
     source = _seed_source(tmp_path)
     with pytest.raises(SandboxError):
-        materialize_sandbox(
-            SandboxConfig(source_root=source, sandbox_root=source / "inside")
-        )
+        materialize_sandbox(SandboxConfig(source_root=source, sandbox_root=source / "inside"))
 
 
 def test_materialize_sandbox_refuses_repo_root_without_flag(tmp_path: Path):
     source = _seed_source(tmp_path)
     (source / ".git").mkdir()
     with pytest.raises(SandboxError):
-        materialize_sandbox(
-            SandboxConfig(source_root=source, sandbox_root=tmp_path / "sbx")
-        )
+        materialize_sandbox(SandboxConfig(source_root=source, sandbox_root=tmp_path / "sbx"))
 
 
 def test_materialize_sandbox_allows_repo_root_when_flag_set(tmp_path: Path):
@@ -174,7 +169,9 @@ def test_champion_state_tracks_rejection_streak():
 def test_champion_table_roundtrip(tmp_path: Path):
     table = ChampionTable()
     table.record_attempt(
-        module="demo.a", proposal_id="p1", decision="merge",
+        module="demo.a",
+        proposal_id="p1",
+        decision="merge",
         proposal_folder=None,
     )
     path = tmp_path / "state.json"
@@ -191,11 +188,46 @@ def test_champion_table_summary_with_no_entries():
 
 def test_analyze_lineages_finds_best_and_worst():
     ledger = [
-        {"proposal_id": "p1", "parent_proposal_id": None, "module": "a", "decision": "merge", "merged": True, "reason": ""},
-        {"proposal_id": "p2", "parent_proposal_id": "p1", "module": "a", "decision": "merge", "merged": True, "reason": ""},
-        {"proposal_id": "p3", "parent_proposal_id": "p2", "module": "a", "decision": "reject", "merged": False, "reason": ""},
-        {"proposal_id": "p4", "parent_proposal_id": "p3", "module": "a", "decision": "reject", "merged": False, "reason": ""},
-        {"proposal_id": "p5", "parent_proposal_id": "p4", "module": "a", "decision": "reject", "merged": False, "reason": ""},
+        {
+            "proposal_id": "p1",
+            "parent_proposal_id": None,
+            "module": "a",
+            "decision": "merge",
+            "merged": True,
+            "reason": "",
+        },
+        {
+            "proposal_id": "p2",
+            "parent_proposal_id": "p1",
+            "module": "a",
+            "decision": "merge",
+            "merged": True,
+            "reason": "",
+        },
+        {
+            "proposal_id": "p3",
+            "parent_proposal_id": "p2",
+            "module": "a",
+            "decision": "reject",
+            "merged": False,
+            "reason": "",
+        },
+        {
+            "proposal_id": "p4",
+            "parent_proposal_id": "p3",
+            "module": "a",
+            "decision": "reject",
+            "merged": False,
+            "reason": "",
+        },
+        {
+            "proposal_id": "p5",
+            "parent_proposal_id": "p4",
+            "module": "a",
+            "decision": "reject",
+            "merged": False,
+            "reason": "",
+        },
     ]
     report = analyze_lineages(ledger)
     assert report.best_lineage == ["p1", "p2"]
@@ -205,7 +237,13 @@ def test_analyze_lineages_finds_best_and_worst():
 
 def test_analyze_lineages_tolerates_missing_parent():
     ledger = [
-        {"proposal_id": "p1", "parent_proposal_id": "ghost", "module": "a", "decision": "merge", "merged": True},
+        {
+            "proposal_id": "p1",
+            "parent_proposal_id": "ghost",
+            "module": "a",
+            "decision": "merge",
+            "merged": True,
+        },
     ]
     report = analyze_lineages(ledger)
     assert report.total_nodes == 1
@@ -229,9 +267,7 @@ def test_run_lab_end_to_end(tmp_path: Path):
     source = _seed_source(tmp_path)
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
-        command_template=(
-            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
-        )
+        command_template=(f"{_PY} {optimizer} --before {{before}} --after {{after}}")
     )
     config = LabConfig(
         source_root=source,
@@ -255,9 +291,7 @@ def test_run_lab_writes_lab_report_content(tmp_path: Path):
     source = _seed_source(tmp_path)
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
-        command_template=(
-            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
-        )
+        command_template=(f"{_PY} {optimizer} --before {{before}} --after {{after}}")
     )
     config = LabConfig(
         source_root=source,
@@ -280,9 +314,7 @@ def test_run_lab_champion_state_reflects_merges(tmp_path: Path):
     source = _seed_source(tmp_path)
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
-        command_template=(
-            f"{_PY} {optimizer} --before {{before}} --after {{after}}"
-        )
+        command_template=(f"{_PY} {optimizer} --before {{before}} --after {{after}}")
     )
     config = LabConfig(
         source_root=source,
@@ -301,54 +333,112 @@ def test_run_lab_champion_state_reflects_merges(tmp_path: Path):
 
 def test_cli_piranha_refuses_without_confirmation_flag(tmp_path: Path, capsys):
     source = _seed_source(tmp_path)
-    exit_code = cli_main([
-        str(source),
-        "--sandbox-root", str(tmp_path / "sbx"),
-        "--engine-command", "echo hi",
-    ])
+    exit_code = cli_main(
+        [
+            str(source),
+            "--sandbox-root",
+            str(tmp_path / "sbx"),
+            "--engine-command",
+            "echo hi",
+        ]
+    )
     captured = capsys.readouterr()
     assert exit_code == 3
     assert "--i-understand" in captured.err
 
 
-def test_cli_piranha_runs_with_confirmation(tmp_path: Path, capsys):
-    source = _seed_source(tmp_path)
-    optimizer = _write_optimizer(tmp_path)
-    exit_code = cli_main([
-        str(source),
-        "--sandbox-root", str(tmp_path / "sbx"),
-        "--i-understand-piranha-is-destructive",
-        "--engine-command",
-        f"{_PY} {optimizer} --before {{before}} --after {{after}}",
-        "--rounds", "1",
-        "--duration", "5",
-        "--max-attempts-per-round", "1",
-    ])
+def test_cli_piranha_runs_with_confirmation(tmp_path: Path, capsys, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "alpha.py").write_text(
+        _cpc_block("demo.alpha")
+        + "def is_ready(value: object) -> bool:\n"
+        + "    if value:\n"
+        + "        return True\n"
+        + "    else:\n"
+        + "        return False\n"
+    )
+    (source / "test_alpha.py").write_text(
+        "from alpha import is_ready\nassert is_ready(1) is True\nassert is_ready([]) is False\n"
+    )
+
+    def _fake_confined(argv, *, cwd, timeout_s, policy):
+        del policy
+        return subprocess.run(  # noqa: S603
+            argv,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+
+    monkeypatch.setattr("code_covenant.piranha.execution.run_confined", _fake_confined)
+    exit_code = cli_main(
+        [
+            str(source),
+            "--sandbox-root",
+            str(tmp_path / "sbx"),
+            "--i-understand-piranha-is-destructive",
+            "--test-command",
+            f"{_PY} test_alpha.py",
+            "--rounds",
+            "1",
+            "--duration",
+            "5",
+            "--max-attempts-per-round",
+            "1",
+        ]
+    )
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "sandbox:" in captured.out
     assert "report:" in captured.out
+    assert "merges:      1" in captured.out
+
+
+def test_cli_piranha_refuses_without_behavior_oracle(tmp_path: Path, capsys):
+    source = _seed_source(tmp_path)
+    exit_code = cli_main(
+        [
+            str(source),
+            "--sandbox-root",
+            str(tmp_path / "sbx"),
+            "--i-understand-piranha-is-destructive",
+        ]
+    )
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "--test-command" in captured.err
 
 
 def test_cli_piranha_rejects_missing_source(tmp_path: Path, capsys):
-    exit_code = cli_main([
-        str(tmp_path / "nowhere"),
-        "--sandbox-root", str(tmp_path / "sbx"),
-        "--i-understand-piranha-is-destructive",
-        "--engine-command", "echo hi",
-    ])
+    exit_code = cli_main(
+        [
+            str(tmp_path / "nowhere"),
+            "--sandbox-root",
+            str(tmp_path / "sbx"),
+            "--i-understand-piranha-is-destructive",
+            "--engine-command",
+            "echo hi",
+        ]
+    )
     assert exit_code == 2
 
 
 def test_cli_piranha_surfaces_sandbox_error(tmp_path: Path, capsys):
     source = _seed_source(tmp_path)
     # Point sandbox inside the source => SandboxError
-    exit_code = cli_main([
-        str(source),
-        "--sandbox-root", str(source / "inside"),
-        "--i-understand-piranha-is-destructive",
-        "--engine-command", "echo hi",
-    ])
+    exit_code = cli_main(
+        [
+            str(source),
+            "--sandbox-root",
+            str(source / "inside"),
+            "--i-understand-piranha-is-destructive",
+            "--test-command",
+            "python3 -c pass",
+        ]
+    )
     captured = capsys.readouterr()
     assert exit_code == 2
     assert "sandbox error" in captured.err

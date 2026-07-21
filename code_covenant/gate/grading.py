@@ -133,9 +133,11 @@ def decide(
     if not compile_result.ok:
         return Decision("reject", f"compile gate failed: {compile_result.error}")
     if test_result is not None and not test_result.ok:
-        return Decision("reject", "test gate failed")
-    if benchmark_result is not None and benchmark_result.error:
-        return Decision("reject", f"benchmark gate error: {benchmark_result.error}")
+        detail = test_result.error or test_result.stderr[-200:] or f"exit {test_result.exit_code}"
+        return Decision("reject", f"test gate failed: {detail}")
+    if benchmark_result is not None and not benchmark_result.ok:
+        detail = benchmark_result.error or f"exit {benchmark_result.exit_code}"
+        return Decision("reject", f"benchmark gate failed: {detail}")
     if after_validator_issues:
         return Decision(
             "reject",

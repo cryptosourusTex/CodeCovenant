@@ -405,7 +405,28 @@ Writes:
 Piranha materializes a fresh copy of your source under a sandbox root,
 then runs `merge_mode="auto"` portfolio rounds inside it. The original
 source is byte-identical before and after. The CLI **refuses** to run
-without the explicit safety flag.
+without the explicit safety flag or an immutable behavior oracle. Put the
+oracle in the source tree so the confined evaluator can read it; files without
+a CPC are not mutation targets. This small tutorial oracle imports the sandbox
+copy of `click`, rather than the installed package:
+
+```bash
+cat > "$ANNOT/piranha_oracle.py" <<'PYEOF'
+import importlib.util
+import pathlib
+import sys
+
+root = pathlib.Path(__file__).parent
+spec = importlib.util.spec_from_file_location(
+    "click", root / "__init__.py", submodule_search_locations=[str(root)]
+)
+assert spec is not None and spec.loader is not None
+click = importlib.util.module_from_spec(spec)
+sys.modules["click"] = click
+spec.loader.exec_module(click)
+assert click.unstyle(click.style("ok", fg="red")) == "ok"
+PYEOF
+```
 
 ```bash
 code-covenant piranha "$ANNOT" \
@@ -413,10 +434,15 @@ code-covenant piranha "$ANNOT" \
     --i-understand-piranha-is-destructive \
     --engine shell \
     --engine-command "$(which python3) /tmp/cc-tutorial/optimizer.py --before {before} --after {after}" \
+    --test-command "$(which python3) piranha_oracle.py" \
     --rounds 2 \
     --duration 30 \
     --max-attempts-per-round 3
 ```
+
+Use your complete project test suite for a real campaign. Receipt-backed tests
+must be an explicit Python command (`python file.py`, `python -m module`, or
+`python -m pytest`), not a shell wrapper.
 
 Outputs (all inside `--sandbox-root`):
 

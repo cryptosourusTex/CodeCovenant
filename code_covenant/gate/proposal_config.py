@@ -49,6 +49,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from code_covenant.llm import LLMAdapter
+    from code_covenant.piranha.policy import UtilityPolicy
     from code_covenant.prediction import Predictor
 
 
@@ -77,6 +78,9 @@ class ProposalConfig:
     predictor: "Predictor | None" = None
     require_metric_improvement: bool = False
     minimize_metrics: frozenset[str] = field(default_factory=frozenset)
+    utility_policy: "UtilityPolicy | None" = None
+    require_process_confinement: bool = False
+    mutation_metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass

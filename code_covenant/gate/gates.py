@@ -51,6 +51,10 @@ import subprocess
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from code_covenant.piranha.execution import ConfinementPolicy
 
 
 @dataclass
@@ -90,9 +94,10 @@ def test_gate(
     command: str,
     cwd: Path | None = None,
     timeout_s: float = 120.0,
+    confinement: "ConfinementPolicy | None" = None,
 ) -> GateResult:
     """Run a test command under a timeout and return a GateResult."""
-    return _run_subprocess_gate("tests", command, cwd, timeout_s)
+    return _run_subprocess_gate("tests", command, cwd, timeout_s, confinement)
 
 
 test_gate.__test__ = False  # type: ignore[attr-defined]  # not a pytest test case despite the name
@@ -102,9 +107,10 @@ def benchmark_gate(
     command: str,
     cwd: Path | None = None,
     timeout_s: float = 120.0,
+    confinement: "ConfinementPolicy | None" = None,
 ) -> GateResult:
     """Run a benchmark command and return a GateResult (no comparison)."""
-    return _run_subprocess_gate("benchmark", command, cwd, timeout_s)
+    return _run_subprocess_gate("benchmark", command, cwd, timeout_s, confinement)
 
 
 def _decode_io(value: bytes | str | None) -> str:
@@ -120,6 +126,7 @@ def _run_subprocess_gate(
     command: str,
     cwd: Path | None,
     timeout_s: float,
+    confinement: "ConfinementPolicy | None" = None,
 ) -> GateResult:
     """Shared subprocess runner for test and benchmark gates."""
     start = time.perf_counter()
@@ -133,14 +140,26 @@ def _run_subprocess_gate(
             error=f"could not parse command: {exc}",
         )
     try:
-        completed = subprocess.run(  # noqa: S603 (caller-provided command, by design)
-            argv,
-            cwd=str(cwd) if cwd else None,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            check=False,
-        )
+        if confinement is not None:
+            if cwd is None:
+                raise ValueError("confined gates require an explicit cwd")
+            from code_covenant.piranha.execution import run_confined
+
+            completed = run_confined(
+                argv,
+                cwd=cwd,
+                timeout_s=timeout_s,
+                policy=confinement,
+            )
+        else:
+            completed = subprocess.run(  # noqa: S603 (caller-provided command, by design)
+                argv,
+                cwd=str(cwd) if cwd else None,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
     except FileNotFoundError as exc:
         return GateResult(
             name=name,
@@ -156,6 +175,13 @@ def _run_subprocess_gate(
             error=f"timeout after {timeout_s}s",
             stdout=_decode_io(exc.stdout),
             stderr=_decode_io(exc.stderr),
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        return GateResult(
+            name=name,
+            ok=False,
+            duration_s=time.perf_counter() - start,
+            error=f"confinement failure: {exc}",
         )
     return GateResult(
         name=name,

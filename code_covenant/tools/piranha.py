@@ -19,7 +19,7 @@
 # ║ constraints:                                                 ║
 # ║   - Must refuse to run without the confirmation flag         ║
 # ║   - Must reject sandbox roots that overlap the source        ║
-# ║   - Non-'shell' engines require an explicit --engine-command;║
+# ║   - External engines require an explicit --engine-command;   ║
 # ║     no engine bypasses the gate or the confirmation flag     ║
 # ║                                                              ║
 # ║ invariants:                                                  ║
@@ -52,6 +52,11 @@ import sys
 from pathlib import Path
 
 from code_covenant.piranha.lab import LabConfig, run_lab
+from code_covenant.piranha.policy import (
+    BUILTIN_UTILITY_METRICS,
+    RISK_ORDER,
+    UtilityPolicy,
+)
 from code_covenant.piranha.sandbox import SandboxError
 from code_covenant.portfolio.engines import make_engine
 from code_covenant.portfolio.scope import ScopeFilter
@@ -86,42 +91,57 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--engine",
-        choices=["shell", "model", "codex", "claude-code"],
-        default="shell",
-        help="Proposal engine. 'model' is the model-driven engine (backed by an "
-        "LLM CLI given via --engine-command). No engine bypasses the gate or the "
-        "confirmation flag.",
+        choices=["utility", "shell", "model", "codex", "claude-code"],
+        default="utility",
+        help="Proposal engine. 'utility' is the default trusted AST mutator; "
+        "every other choice requires an explicitly supplied confined CLI.",
     )
     parser.add_argument(
         "--engine-command",
         default="",
-        help="Command template for the shell/model/codex/claude-code engines "
-        "(required for all non-'shell' engines too). No fake default is shipped.",
+        help="Required command template for shell/model/codex/claude-code. "
+        "The utility engine accepts none; no fake default is shipped.",
     )
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--duration", type=float, default=60.0)
     parser.add_argument("--max-attempts-per-round", type=int, default=None)
-    parser.add_argument("--test-command", default=None)
-    parser.add_argument("--benchmark-command", default=None)
+    parser.add_argument(
+        "--test-command",
+        default=None,
+        help="Required immutable behavior oracle. Must be an explicit Python "
+        "command: python FILE, python -m MODULE, or python -m pytest.",
+    )
+    parser.add_argument(
+        "--benchmark-command",
+        default=None,
+        help="Optional hard-gate benchmark, run in a separate confined cell.",
+    )
     parser.add_argument("--engine-timeout", type=float, default=60.0)
     parser.add_argument("--gate-timeout", type=float, default=60.0)
     parser.add_argument("--module", action="append", default=[])
     parser.add_argument("--cohort", action="append", default=[])
-    parser.add_argument("--max-risk", default=None)
-    parser.add_argument("--min-risk", default=None)
+    parser.add_argument("--max-risk", choices=tuple(RISK_ORDER), default=None)
+    parser.add_argument("--min-risk", choices=tuple(RISK_ORDER), default=None)
     parser.add_argument(
         "--require-improvement",
         action="store_true",
-        help="Demote merge -> review unless metric_after strictly beats the most "
-        "recent merged baseline for this module (Autoresearch ratchet).",
+        help="Also require benchmark metrics to strictly beat the most recent "
+        "merged benchmark baseline for this module (Autoresearch ratchet).",
     )
     parser.add_argument(
         "--minimize",
         action="append",
         default=[],
         metavar="METRIC",
-        help="Mark a metric as 'smaller is better' for the improvement check. "
-        "Repeatable.",
+        help="Mark a metric as 'smaller is better' for the improvement check. Repeatable.",
+    )
+    parser.add_argument(
+        "--utility-metric",
+        action="append",
+        choices=sorted(BUILTIN_UTILITY_METRICS),
+        default=[],
+        help="Trusted built-in metric required for promotion. Repeatable. "
+        "Defaults to source_bytes, branch_nodes, and bytecode_instructions.",
     )
     return parser
 
@@ -141,6 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     if not source.exists() or not source.is_dir():
         print(f"source directory not found: {source}", file=sys.stderr)
         return 2
+    if not args.test_command:
+        print(
+            "refusing to run without --test-command: Piranha promotion requires "
+            "an immutable behavior oracle",
+            file=sys.stderr,
+        )
+        return 2
     try:
         engine = make_engine(args.engine, command_template=args.engine_command)
     except ValueError as exc:
@@ -152,6 +179,13 @@ def main(argv: list[str] | None = None) -> int:
         cohorts=list(args.cohort),
         max_risk=args.max_risk,
         min_risk=args.min_risk,
+    )
+    required_metrics = frozenset(
+        args.utility_metric or ("source_bytes", "branch_nodes", "bytecode_instructions")
+    )
+    utility_policy = UtilityPolicy(
+        required_metrics=required_metrics,
+        minimize_metrics=frozenset(BUILTIN_UTILITY_METRICS),
     )
     config = LabConfig(
         source_root=source,
@@ -169,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
         allow_repo_root=args.allow_repo_root,
         require_metric_improvement=args.require_improvement,
         minimize_metrics=frozenset(args.minimize),
+        utility_policy=utility_policy,
+        require_process_confinement=True,
     )
     try:
         result = run_lab(config)
@@ -184,7 +220,9 @@ def _print_summary(result) -> None:
     print(f"rounds:      {result.rounds_completed}")
     print(f"attempts:    {result.total_attempts}")
     print(f"merges:      {result.total_merges}")
-    print(f"champions:   {len([s for s in result.champion_table.entries.values() if s.champion_proposal_id])}")
+    print(
+        f"champions:   {len([s for s in result.champion_table.entries.values() if s.champion_proposal_id])}"
+    )
     print(f"best chain:  {len(result.lineage.best_lineage)} step(s)")
     print(f"worst chain: {len(result.lineage.worst_lineage)} reject(s)")
     print(f"report:      {result.report_path}")

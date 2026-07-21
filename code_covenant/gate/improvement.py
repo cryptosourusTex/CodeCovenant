@@ -51,6 +51,7 @@
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,13 +67,19 @@ class ImprovementVerdict:
 
 
 def find_baseline_metrics(
-    ledger_path: Path, module: str
+    ledger_path: Path,
+    module: str,
+    *,
+    metric_field: str = "metric_after",
+    fallback_field: str | None = None,
 ) -> dict[str, float] | None:
-    """Return metric_after of the most recent merged ledger entry for module."""
+    """Return requested metrics from the most recent merged module entry."""
     if not ledger_path.exists():
         return None
-    most_recent: dict[str, float] | None = None
-    most_recent_ts: str = ""
+    primary: dict[str, float] | None = None
+    primary_ts = ""
+    fallback: dict[str, float] | None = None
+    fallback_ts = ""
     text = ledger_path.read_text(encoding="utf-8")
     for raw in text.splitlines():
         stripped = raw.strip()
@@ -86,18 +93,29 @@ def find_baseline_metrics(
             continue
         if not entry.get("merged"):
             continue
-        metrics = entry.get("metric_after")
-        if not isinstance(metrics, dict):
-            continue
         ts = str(entry.get("timestamp", ""))
-        if ts >= most_recent_ts:
-            most_recent_ts = ts
-            most_recent = {
-                k: float(v)
-                for k, v in metrics.items()
-                if isinstance(v, (int, float))
+        metrics = entry.get(metric_field)
+        if isinstance(metrics, dict):
+            if ts >= primary_ts:
+                primary_ts = ts
+                primary = {
+                    key: float(value)
+                    for key, value in metrics.items()
+                    if isinstance(value, (int, float))
+                }
+            continue
+        metrics = entry.get(fallback_field) if fallback_field is not None else None
+        if isinstance(metrics, dict) and ts >= fallback_ts:
+            fallback_ts = ts
+            fallback = {
+                key: float(value)
+                for key, value in metrics.items()
+                if isinstance(value, (int, float))
             }
-    return most_recent
+    # The fallback exists only for ledgers written before the dedicated field.
+    # Once any dedicated baseline exists, later utility-only entries must not
+    # silently replace it with a different metric namespace.
+    return primary if primary is not None else fallback
 
 
 def evaluate_improvement(
@@ -105,8 +123,31 @@ def evaluate_improvement(
     candidate_metrics: dict[str, float],
     baseline_metrics: dict[str, float] | None,
     minimize: frozenset[str] = frozenset(),
+    required_metrics: frozenset[str] = frozenset(),
 ) -> ImprovementVerdict:
     """Strict-Pareto comparison of candidate vs baseline."""
+    if not candidate_metrics:
+        return ImprovementVerdict(
+            improved=False,
+            reason="candidate has no metric_after; cannot evaluate improvement",
+            baseline=dict(baseline_metrics) if baseline_metrics is not None else None,
+            candidate=None,
+        )
+    missing_candidate = required_metrics - set(candidate_metrics)
+    if missing_candidate:
+        return ImprovementVerdict(
+            improved=False,
+            reason=f"candidate missing required metrics: {sorted(missing_candidate)}",
+            baseline=dict(baseline_metrics) if baseline_metrics is not None else None,
+            candidate=dict(candidate_metrics) if candidate_metrics else None,
+        )
+    if any(not math.isfinite(float(value)) for value in candidate_metrics.values()):
+        return ImprovementVerdict(
+            improved=False,
+            reason="candidate contains a non-finite metric",
+            baseline=dict(baseline_metrics) if baseline_metrics is not None else None,
+            candidate=dict(candidate_metrics),
+        )
     if baseline_metrics is None:
         return ImprovementVerdict(
             improved=True,
@@ -114,14 +155,22 @@ def evaluate_improvement(
             baseline=None,
             candidate=dict(candidate_metrics) if candidate_metrics else None,
         )
-    if not candidate_metrics:
+    missing_baseline = required_metrics - set(baseline_metrics)
+    if missing_baseline:
         return ImprovementVerdict(
             improved=False,
-            reason="candidate has no metric_after; cannot evaluate improvement",
+            reason=f"baseline missing required metrics: {sorted(missing_baseline)}",
             baseline=dict(baseline_metrics),
-            candidate=None,
+            candidate=dict(candidate_metrics) if candidate_metrics else None,
         )
-    shared = set(candidate_metrics) & set(baseline_metrics)
+    if any(not math.isfinite(float(value)) for value in baseline_metrics.values()):
+        return ImprovementVerdict(
+            improved=False,
+            reason="baseline contains a non-finite metric",
+            baseline=dict(baseline_metrics),
+            candidate=dict(candidate_metrics) if candidate_metrics else None,
+        )
+    shared = required_metrics or (set(candidate_metrics) & set(baseline_metrics))
     if not shared:
         return ImprovementVerdict(
             improved=False,

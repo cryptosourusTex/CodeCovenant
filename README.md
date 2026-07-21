@@ -254,17 +254,30 @@ observation hooks proposed for the safe levels.
 python -m code_covenant.cli piranha path/to/project \
     --sandbox-root /tmp/piranha-sandbox \
     --i-understand-piranha-is-destructive \
-    --engine shell \
-    --engine-command "python optimizer.py --before {before} --after {after}" \
+    --engine utility \
+    --test-command "python -m pytest -q -p no:cacheprovider" \
     --rounds 5 \
     --duration 300 \
     --max-attempts-per-round 10
 ```
 
-Copies the source into an isolated workspace, then runs aggressive
-auto-merge optimisation rounds **inside the sandbox only**. The original
-source is byte-identical before and after. Writes `piranha_lab_report.md`
-with champion state and best / worst lineage.
+The default utility engine proposes conservative AST-derived rewrites (Boolean
+and guard-return collapse, `any()` reductions, and filtered comprehensions). Promotion is
+fail-closed: exact CPC bytes and public signatures must survive, capabilities
+cannot expand, immutable tests must pass in an OS-confined process, and every
+declared trusted metric must be present and strictly Pareto-improve over the
+current champion. The original source remains byte-identical.
+
+Piranha refuses existing unowned sandbox roots, source symlinks, unsafe CPC
+module paths, missing behavior tests, and unsupported confinement hosts. The
+built-in host backend is macOS `sandbox-exec`; use a dedicated VM/container on
+other hosts. Run the adversarial check-of-the-check with:
+
+```bash
+python -m code_covenant.tools.piranha_utility_verify
+```
+
+See `docs/PIRANHA_UTILITY_CAMPAIGNS.md` for model-engine and campaign guidance.
 
 ## Try the portfolio runner
 

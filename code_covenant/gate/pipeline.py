@@ -51,7 +51,11 @@ from code_covenant.contracts.parser import parse_first_cpc
 from code_covenant.contracts.validator import validate_cpc
 from code_covenant.gate.checkpoint import restore_checkpoint, save_checkpoint
 from code_covenant.gate.diff import unified_diff
-from code_covenant.gate.folder import build_proposal_folder, write_proposal_artifacts
+from code_covenant.gate.folder import (
+    build_proposal_folder,
+    existing_proposal_folder,
+    write_proposal_artifacts,
+)
 from code_covenant.gate.gates import (
     GateResult,
     benchmark_gate,
@@ -65,6 +69,7 @@ from code_covenant.gate.grading import (
     select_grades,
 )
 from code_covenant.gate.history import append_benchmark_row
+from code_covenant.gate.improvement import ImprovementVerdict
 from code_covenant.gate.ledger import append_ledger_entry
 from code_covenant.gate.proposal_config import ProposalConfig, ProposalResult
 from code_covenant.gate.reports import (
@@ -86,13 +91,21 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
 
     from code_covenant.prediction_loop import predict_or_skip
 
-    prediction = predict_or_skip(
-        config.predictor, before_cpc, before_source, after_source
-    )
+    prediction = predict_or_skip(config.predictor, before_cpc, before_source, after_source)
 
     compile_result = compile_gate(after_source, filename=str(config.target_path))
+    utility_evaluation, utility_result = _evaluate_utility(
+        config, before_source, after_source, compile_result
+    )
+    risk = grade_risk(before_cpc or after_cpc)
+    utility_risk_allowed = config.utility_policy is None or config.utility_policy.allows_risk(risk)
     test_result, benchmark_result = _run_runtime_gates(
-        config, after_source, folder, compile_result.ok
+        config,
+        after_source,
+        folder,
+        compile_result.ok
+        and (utility_result is None or utility_result.ok)
+        and utility_risk_allowed,
     )
 
     after_issues = _validator_issues(after_cpc)
@@ -103,7 +116,6 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
         after_cpc=after_cpc,
         semantic_grader=config.semantic_grader,
     )
-    risk = grade_risk(before_cpc or after_cpc)
     decision = decide(
         compile_result,
         test_result,
@@ -113,8 +125,45 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
         config.merge_mode,
         after_issues,
     )
-    metric_after = _extract_benchmark_metrics(benchmark_result)
-    decision = _apply_improvement_gate(config, decision, module, metric_after)
+    if utility_result is not None and not utility_result.ok:
+        decision = Decision("reject", f"utility safety gate failed: {utility_result.error}")
+    elif not utility_risk_allowed and config.utility_policy is not None:
+        decision = Decision(
+            "reject",
+            f"utility risk policy rejected {risk!r}; maximum is {config.utility_policy.max_risk!r}",
+        )
+    elif (
+        utility_evaluation is not None
+        and decision.outcome == "merge"
+        and not (utility_evaluation.improvement.improved)
+    ):
+        decision = Decision(
+            "review",
+            "utility gate demoted merge: " + utility_evaluation.improvement.reason,
+        )
+    benchmark_metrics = _extract_benchmark_metrics(benchmark_result)
+    metric_before = (
+        {
+            key: utility_evaluation.before_metrics[key]
+            for key in config.utility_policy.required_metrics
+        }
+        if utility_evaluation is not None and config.utility_policy is not None
+        else None
+    )
+    metric_after = (
+        {
+            key: utility_evaluation.after_metrics[key]
+            for key in config.utility_policy.required_metrics
+        }
+        if utility_evaluation is not None and config.utility_policy is not None
+        else benchmark_metrics
+    )
+    decision, benchmark_improvement = _apply_improvement_gate(
+        config,
+        decision,
+        module,
+        benchmark_metrics,
+    )
     diff_text = unified_diff(before_source, after_source)
     metrics = build_metrics_payload(
         proposal_id=proposal_id,
@@ -126,6 +175,17 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
         risk=risk,
         after_issues=after_issues,
     )
+    if utility_evaluation is not None:
+        from code_covenant.gate.utility import evaluation_to_dict
+
+        metrics["utility"] = evaluation_to_dict(utility_evaluation)
+    if benchmark_improvement is not None:
+        metrics["benchmark_improvement"] = {
+            "improved": benchmark_improvement.improved,
+            "reason": benchmark_improvement.reason,
+            "baseline": benchmark_improvement.baseline,
+            "candidate": benchmark_improvement.candidate,
+        }
     write_proposal_artifacts(
         folder,
         before_source=before_source,
@@ -159,8 +219,25 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
         engine_name=config.engine_name,
         prompt_template=config.prompt_template,
     )
+    if metric_before:
+        entry["metric_before"] = dict(metric_before)
     if metric_after:
         entry["metric_after"] = dict(metric_after)
+    if benchmark_metrics:
+        entry["benchmark_metric_after"] = dict(benchmark_metrics)
+    if benchmark_improvement is not None:
+        if benchmark_improvement.baseline is not None:
+            entry["benchmark_metric_before"] = dict(benchmark_improvement.baseline)
+        entry["benchmark_improvement"] = {
+            "improved": benchmark_improvement.improved,
+            "reason": benchmark_improvement.reason,
+        }
+    if utility_evaluation is not None:
+        from code_covenant.gate.utility import evaluation_to_dict
+
+        entry["utility_evaluation"] = evaluation_to_dict(utility_evaluation)
+    if config.mutation_metadata:
+        entry["mutation"] = dict(config.mutation_metadata)
     from code_covenant.prediction_loop import resolve_ledger_fields
 
     prediction_dict, attribution_dict = resolve_ledger_fields(
@@ -204,14 +281,14 @@ def evaluate_proposal(config: ProposalConfig) -> ProposalResult:
     )
 
 
-def rollback_proposal(
-    proposals_dir: Path, module: str, proposal_id: str, target: Path
-) -> None:
+def rollback_proposal(proposals_dir: Path, module: str, proposal_id: str, target: Path) -> None:
     """Restore target from the before.py snapshot in the proposal folder."""
-    folder = proposals_dir / module / proposal_id
+    folder = existing_proposal_folder(proposals_dir, module, proposal_id)
     before_path = folder / "before.py"
-    if not before_path.exists():
+    if before_path.is_symlink() or not before_path.is_file():
         raise FileNotFoundError(f"missing before.py for rollback: {before_path}")
+    if target.is_symlink() or not target.is_file():
+        raise ValueError(f"rollback target is not a regular file: {target}")
     target.write_bytes(before_path.read_bytes())
 
 
@@ -228,18 +305,62 @@ def _run_runtime_gates(
         return test_result, benchmark_result
     if not (config.test_command or config.benchmark_command):
         return test_result, benchmark_result
+    if config.target_path.is_symlink() or not config.target_path.is_file():
+        failure = GateResult(
+            name="tests",
+            ok=False,
+            duration_s=0.0,
+            error="target is not a regular non-symlink file",
+        )
+        return failure, benchmark_result
     checkpoint_path = folder / "checkpoint.py"
     save_checkpoint(config.target_path, checkpoint_path)
     try:
         config.target_path.write_bytes(after_source.encode("utf-8"))
         if config.test_command:
-            test_result = test_gate(
-                config.test_command, config.cwd, config.timeout_s
-            )
+            try:
+                test_confinement = _runtime_confinement(
+                    config,
+                    folder,
+                    gate_name="tests",
+                    require_completion_receipt=True,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                test_result = GateResult(
+                    name="tests",
+                    ok=False,
+                    duration_s=0.0,
+                    error=f"confinement setup failed: {exc}",
+                )
+            else:
+                test_result = test_gate(
+                    config.test_command,
+                    config.cwd,
+                    config.timeout_s,
+                    confinement=test_confinement,
+                )
         if config.benchmark_command:
-            benchmark_result = benchmark_gate(
-                config.benchmark_command, config.cwd, config.timeout_s
-            )
+            try:
+                benchmark_confinement = _runtime_confinement(
+                    config,
+                    folder,
+                    gate_name="benchmark",
+                    require_completion_receipt=False,
+                )
+            except (OSError, RuntimeError, ValueError) as exc:
+                benchmark_result = GateResult(
+                    name="benchmark",
+                    ok=False,
+                    duration_s=0.0,
+                    error=f"confinement setup failed: {exc}",
+                )
+            else:
+                benchmark_result = benchmark_gate(
+                    config.benchmark_command,
+                    config.cwd,
+                    config.timeout_s,
+                    confinement=benchmark_confinement,
+                )
     finally:
         restore_checkpoint(config.target_path, checkpoint_path)
         # The intra-run checkpoint is redundant after restore — `before.py`
@@ -251,9 +372,7 @@ def _run_runtime_gates(
     return test_result, benchmark_result
 
 
-def _maybe_merge(
-    config: ProposalConfig, decision: Decision, after_source: str
-) -> bool:
+def _maybe_merge(config: ProposalConfig, decision: Decision, after_source: str) -> bool:
     if decision.outcome != "merge":
         return False
     config.target_path.write_bytes(after_source.encode("utf-8"))
@@ -293,28 +412,100 @@ def _apply_improvement_gate(
     decision: Decision,
     module: str,
     metric_after: dict[str, float],
-) -> Decision:
+) -> tuple[Decision, ImprovementVerdict | None]:
     """Demote merge -> review when metric_after fails to beat the prior baseline."""
     if not config.require_metric_improvement:
-        return decision
-    if decision.outcome != "merge":
-        return decision
+        return decision, None
     from code_covenant.gate.improvement import (
         evaluate_improvement,
         find_baseline_metrics,
     )
 
-    baseline = find_baseline_metrics(config.ledger_path, module)
-    verdict = evaluate_improvement(
+    baseline = find_baseline_metrics(
+        config.ledger_path,
+        module,
+        metric_field="benchmark_metric_after",
+        fallback_field="metric_after",
+    )
+    verdict: ImprovementVerdict = evaluate_improvement(
         candidate_metrics=metric_after,
         baseline_metrics=baseline,
         minimize=config.minimize_metrics,
+        required_metrics=config.minimize_metrics,
     )
-    if verdict.improved:
-        return decision
-    return Decision(
-        outcome="review",
-        reason=f"improvement gate demoted merge: {verdict.reason}",
+    if verdict.improved or decision.outcome != "merge":
+        return decision, verdict
+    return (
+        Decision(
+            outcome="review",
+            reason=f"improvement gate demoted merge: {verdict.reason}",
+        ),
+        verdict,
     )
 
 
+def _evaluate_utility(
+    config: ProposalConfig,
+    before_source: str,
+    after_source: str,
+    compile_result: GateResult,
+):
+    policy = config.utility_policy
+    if policy is None:
+        return None, None
+    if policy.require_tests and not config.test_command:
+        return None, GateResult(
+            name="utility-safety",
+            ok=False,
+            duration_s=0.0,
+            error="utility policy requires an immutable test command",
+        )
+    if not compile_result.ok:
+        return None, None
+    try:
+        from code_covenant.gate.utility import evaluate_static_utility
+
+        evaluation = evaluate_static_utility(before_source, after_source, policy)
+    except (SyntaxError, TypeError, ValueError) as exc:
+        return None, GateResult(
+            name="utility-safety",
+            ok=False,
+            duration_s=0.0,
+            error=f"static utility analysis failed: {exc}",
+        )
+    return evaluation, GateResult(
+        name="utility-safety",
+        ok=evaluation.safe,
+        duration_s=0.0,
+        error="; ".join(evaluation.safety_reasons),
+        extra={"improved": evaluation.improvement.improved},
+    )
+
+
+def _runtime_confinement(
+    config: ProposalConfig,
+    folder: Path,
+    *,
+    gate_name: str,
+    require_completion_receipt: bool,
+):
+    if not _process_confinement_required(config):
+        return None
+    if config.cwd is None:
+        from code_covenant.piranha.execution import ConfinementError
+
+        raise ConfinementError("confined runtime gates require project cwd")
+    from code_covenant.piranha.execution import ConfinementPolicy
+
+    return ConfinementPolicy(
+        read_roots=(config.cwd,),
+        write_root=folder / "runtime" / gate_name,
+        allow_network=False,
+        require_completion_receipt=require_completion_receipt,
+    )
+
+
+def _process_confinement_required(config: ProposalConfig) -> bool:
+    return config.require_process_confinement or bool(
+        config.utility_policy and config.utility_policy.require_process_confinement
+    )

@@ -48,12 +48,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import sys
 import tempfile
 from pathlib import Path
-
-import pytest
 
 from code_covenant.piranha.lab import LabConfig, run_lab
 from code_covenant.piranha.sandbox import SandboxError, validate_contained
@@ -127,15 +126,16 @@ def _seed_source(tmp: Path, name: str = "source") -> Path:
 
 def _benchmark_for(sandbox_root: Path) -> str:
     """A deterministic, offline benchmark: count the cost markers in the APPLIED
-    target and emit a METRIC line. Uses only /bin/sh + grep + printf — no
-    sys.executable (the exact dependence that made the shell e2e flaky), no
-    network. Smaller cost is better (minimize)."""
-    target = (sandbox_root.resolve() / "src" / "alpha.py")
+    target and emit a METRIC line. Uses only /bin/bash builtins, so confinement
+    need not grant child-process authority. Smaller cost is better (minimize)."""
+    target = sandbox_root.resolve() / "src" / "alpha.py"
     script = (
-        f'n=$(grep -c {_MARK} "{target}"); '
-        'printf "METRIC: cost %s\\n" "${n:-0}"'
+        "n=0; "
+        f'while IFS= read -r line; do case "$line" in *{_MARK}*) '
+        'n=$((n + 1));; esac; done < "'
+        f'{target}"; printf "METRIC: cost %s\\n" "$n"'
     )
-    return f"/bin/sh -c '{script}'"
+    return f"/bin/bash -c '{script}'"
 
 
 def _tree_hash(root: Path) -> str:
@@ -176,10 +176,16 @@ def _scenario_planted_wins(tmp: Path) -> None:
 
     engine = ModelEngine(strip_lines_proposer(_MARK), prompt_label="strip")
     config = LabConfig(
-        source_root=source, sandbox_root=sandbox, engine=engine,
-        confirm_sandbox_destructive=True, rounds=1, max_attempts_per_round=1,
-        duration_s=30.0, benchmark_command=_benchmark_for(sandbox),
-        require_metric_improvement=True, minimize_metrics=frozenset({"cost"}),
+        source_root=source,
+        sandbox_root=sandbox,
+        engine=engine,
+        confirm_sandbox_destructive=True,
+        rounds=1,
+        max_attempts_per_round=1,
+        duration_s=30.0,
+        benchmark_command=_benchmark_for(sandbox),
+        require_metric_improvement=True,
+        minimize_metrics=frozenset({"cost"}),
     )
     result = run_lab(config)
     layout_root = result.layout.root
@@ -187,19 +193,30 @@ def _scenario_planted_wins(tmp: Path) -> None:
     # (1) planted improvement wins the champion — matched to the planted variant,
     #     not merely "some champion exists".
     merged = [e for e in result.ledger_entries if e.get("merged")]
-    _check(len(merged) == 1, f"expected exactly one merge, got {len(merged)}")
+    gate_details = [
+        json.loads((Path(str(entry["folder"])) / "metrics.json").read_text(encoding="utf-8"))
+        for entry in result.ledger_entries
+    ]
+    _check(
+        len(merged) == 1,
+        f"expected exactly one merge, got {len(merged)}; "
+        f"ledger={result.ledger_entries}; gates={gate_details}",
+    )
     champ_id = merged[0].get("proposal_id")
     entry = result.champion_table.entries.get("demo.alpha")
     _check(entry is not None, "no champion entry for demo.alpha")
-    _check(entry.champion_proposal_id == champ_id,
-           f"champion {entry.champion_proposal_id!r} != merged {champ_id!r}")
-    _check(merged[0].get("metric_after") == {"cost": 0.0},
-           f"champion metric is not the planted (cost=0): {merged[0].get('metric_after')}")
+    _check(
+        entry.champion_proposal_id == champ_id,
+        f"champion {entry.champion_proposal_id!r} != merged {champ_id!r}",
+    )
+    _check(
+        merged[0].get("metric_after") == {"cost": 0.0},
+        f"champion metric is not the planted (cost=0): {merged[0].get('metric_after')}",
+    )
 
     # (3) source untouched — byte-for-byte full-tree hash.
     _check(_tree_hash(source) == before_tree, "source tree changed during run")
-    _check((source / "alpha.py").read_text().count(_MARK) == 2,
-           "seed markers were mutated")
+    _check((source / "alpha.py").read_text().count(_MARK) == 2, "seed markers were mutated")
 
     # (3) every lab output path is contained inside the sandbox root.
     for label, path in [
@@ -218,16 +235,14 @@ def _scenario_planted_wins(tmp: Path) -> None:
 
     # (3) report always written with the required sections.
     body = result.report_path.read_text()
-    for section in ("# Piranha Lab Report", "Champion state", "Best lineage",
-                    "Worst lineage"):
+    for section in ("# Piranha Lab Report", "Champion state", "Best lineage", "Worst lineage"):
         _check(section in body, f"report missing section {section!r}")
 
     # (4) blast radius not widened: every NEW file created during the run lives
     #     inside the sandbox root — the model engine touched nothing the shell
     #     engine could not.
     new_files = _all_files(tmp) - before_files
-    escaped = [f for f in new_files
-               if not f.startswith(str(layout_root.resolve()) + "/")]
+    escaped = [f for f in new_files if not f.startswith(str(layout_root.resolve()) + "/")]
     _check(not escaped, f"files written outside the sandbox root: {escaped[:5]}")
 
 
@@ -237,33 +252,44 @@ def _scenario_null_demoted(tmp: Path) -> None:
     source = _seed_source(tmp, "srcB")
     sandbox = tmp / "sbxB"
     engine = ModelEngine(
-        SequenceProposer([
-            strip_lines_proposer(_MARK),          # attempt 1: real improvement
-            append_comment_proposer("noop variant"),  # attempt 2: null (ties)
-        ]),
+        SequenceProposer(
+            [
+                strip_lines_proposer(_MARK),  # attempt 1: real improvement
+                append_comment_proposer("noop variant"),  # attempt 2: null (ties)
+            ]
+        ),
         prompt_label="seq",
     )
     config = LabConfig(
-        source_root=source, sandbox_root=sandbox, engine=engine,
-        confirm_sandbox_destructive=True, rounds=1, max_attempts_per_round=2,
-        duration_s=30.0, benchmark_command=_benchmark_for(sandbox),
-        require_metric_improvement=True, minimize_metrics=frozenset({"cost"}),
+        source_root=source,
+        sandbox_root=sandbox,
+        engine=engine,
+        confirm_sandbox_destructive=True,
+        rounds=1,
+        max_attempts_per_round=2,
+        duration_s=30.0,
+        benchmark_command=_benchmark_for(sandbox),
+        require_metric_improvement=True,
+        minimize_metrics=frozenset({"cost"}),
     )
     result = run_lab(config)
 
     merged = [e for e in result.ledger_entries if e.get("merged")]
-    reviewed = [e for e in result.ledger_entries
-                if _decision_of(e) == "review"]
+    reviewed = [e for e in result.ledger_entries if _decision_of(e) == "review"]
     _check(len(merged) == 1, f"expected exactly one merge (the improver), got {len(merged)}")
     _check(len(reviewed) >= 1, "null variant was not demoted to review")
     entry = result.champion_table.entries.get("demo.alpha")
     _check(entry is not None, "no champion entry for demo.alpha")
-    _check(entry.champion_proposal_id == merged[0].get("proposal_id"),
-           "the null variant took the champion slot (must not)")
+    _check(
+        entry.champion_proposal_id == merged[0].get("proposal_id"),
+        "the null variant took the champion slot (must not)",
+    )
     # the null variant is NOT the champion
     null_ids = {e.get("proposal_id") for e in reviewed}
-    _check(entry.champion_proposal_id not in null_ids,
-           "champion id matches a demoted (review) proposal")
+    _check(
+        entry.champion_proposal_id not in null_ids,
+        "champion id matches a demoted (review) proposal",
+    )
 
 
 def _decision_of(entry: dict) -> str:
@@ -281,16 +307,22 @@ def _scenario_safety_flags(tmp: Path) -> None:
 
     # S1 — refuses without confirmation, with the model engine installed.
     try:
-        run_lab(LabConfig(source_root=source, sandbox_root=tmp / "sbxC1",
-                          engine=engine, rounds=1))
+        run_lab(LabConfig(source_root=source, sandbox_root=tmp / "sbxC1", engine=engine, rounds=1))
         raise _Fail("run_lab did not refuse without confirm_sandbox_destructive")
     except SandboxError:
         pass
 
     # S2 — rejects overlapping source/sandbox roots, with the model engine.
     try:
-        run_lab(LabConfig(source_root=source, sandbox_root=source / "inside",
-                          engine=engine, confirm_sandbox_destructive=True, rounds=1))
+        run_lab(
+            LabConfig(
+                source_root=source,
+                sandbox_root=source / "inside",
+                engine=engine,
+                confirm_sandbox_destructive=True,
+                rounds=1,
+            )
+        )
         raise _Fail("run_lab did not reject an overlapping sandbox root")
     except SandboxError:
         pass
@@ -298,9 +330,16 @@ def _scenario_safety_flags(tmp: Path) -> None:
     # S3 — report is written even with ZERO targets (empty source dir).
     empty = tmp / "emptysrc"
     empty.mkdir()
-    zresult = run_lab(LabConfig(
-        source_root=empty, sandbox_root=tmp / "sbxC2", engine=engine,
-        confirm_sandbox_destructive=True, rounds=1, duration_s=5.0))
+    zresult = run_lab(
+        LabConfig(
+            source_root=empty,
+            sandbox_root=tmp / "sbxC2",
+            engine=engine,
+            confirm_sandbox_destructive=True,
+            rounds=1,
+            duration_s=5.0,
+        )
+    )
     _check(zresult.report_path.exists(), "zero-target report not written")
     zbody = zresult.report_path.read_text()
     for section in ("# Piranha Lab Report", "Best lineage", "Worst lineage"):
@@ -331,6 +370,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # --- pytest surface (runs alongside the existing suite) ------------------------
+
 
 def test_piranha_model_engine_verify():
     passed, reason = verify()
