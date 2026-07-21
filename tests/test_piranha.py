@@ -277,6 +277,7 @@ def test_run_lab_end_to_end(tmp_path: Path):
         rounds=2,
         duration_s=5.0,
         max_attempts_per_round=2,
+        require_process_confinement=False,
     )
     result = run_lab(config)
     assert result.total_attempts >= 1
@@ -301,6 +302,7 @@ def test_run_lab_writes_lab_report_content(tmp_path: Path):
         rounds=1,
         duration_s=5.0,
         max_attempts_per_round=1,
+        require_process_confinement=False,
     )
     result = run_lab(config)
     body = result.report_path.read_text()
@@ -324,6 +326,7 @@ def test_run_lab_champion_state_reflects_merges(tmp_path: Path):
         rounds=1,
         duration_s=5.0,
         max_attempts_per_round=1,
+        require_process_confinement=False,
     )
     result = run_lab(config)
     assert "demo.alpha" in result.champion_table.entries
@@ -374,6 +377,10 @@ def test_cli_piranha_runs_with_confirmation(tmp_path: Path, capsys, monkeypatch)
         )
 
     monkeypatch.setattr("code_covenant.piranha.execution.run_confined", _fake_confined)
+    monkeypatch.setattr(
+        "code_covenant.piranha.execution.require_confinement_backend",
+        lambda: None,
+    )
     exit_code = cli_main(
         [
             str(source),

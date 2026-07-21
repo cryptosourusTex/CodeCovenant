@@ -624,6 +624,10 @@ def test_end_to_end_verifier_with_confined_runner_contract(tmp_path: Path, monke
         )
 
     monkeypatch.setattr("code_covenant.piranha.execution.run_confined", _fake_confined)
+    monkeypatch.setattr(
+        "code_covenant.piranha.execution.require_confinement_backend",
+        lambda: None,
+    )
 
     evidence = verify(tmp_path / "verify", check_os_confinement=False)
 
