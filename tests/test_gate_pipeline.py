@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -73,7 +74,9 @@ def _target_file(
     constraints: list[str] | None = None,
 ) -> Path:
     target = tmp_path / "target.py"
-    target.write_text(_cpc_block(module=module, risk_level=risk_level, constraints=constraints) + body)
+    target.write_text(
+        _cpc_block(module=module, risk_level=risk_level, constraints=constraints) + body
+    )
     return target
 
 
@@ -137,9 +140,7 @@ def test_high_risk_routes_to_review_even_when_clean(tmp_path: Path):
 
 
 def test_default_review_mode_does_not_merge_even_when_clean(tmp_path: Path):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
     result = evaluate_proposal(_config(tmp_path, target, after, merge_mode="review"))
     assert result.decision == "review"
@@ -147,24 +148,24 @@ def test_default_review_mode_does_not_merge_even_when_clean(tmp_path: Path):
 
 
 def test_proposal_folder_contains_all_required_artifacts(tmp_path: Path):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
     result = evaluate_proposal(_config(tmp_path, target, after))
     folder = result.folder
     for name in (
-        "before.py", "after.py", "diff.patch",
-        "metrics.json", "constraint_grade.json",
-        "decision.json", "rationale.md",
+        "before.py",
+        "after.py",
+        "diff.patch",
+        "metrics.json",
+        "constraint_grade.json",
+        "decision.json",
+        "rationale.md",
     ):
         assert (folder / name).exists(), f"missing artifact: {name}"
 
 
 def test_ledger_records_every_run(tmp_path: Path):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
     evaluate_proposal(_config(tmp_path, target, after))
     evaluate_proposal(_config(tmp_path, target, after))
@@ -181,9 +182,7 @@ def test_rollback_restores_target(tmp_path: Path):
     result = evaluate_proposal(_config(tmp_path, target, after))
     assert result.merged is True
     assert target.read_bytes() != original_bytes
-    rollback_proposal(
-        tmp_path / "proposals", result.module, result.proposal_id, target
-    )
+    rollback_proposal(tmp_path / "proposals", result.module, result.proposal_id, target)
     assert target.read_bytes() == original_bytes
 
 
@@ -197,35 +196,36 @@ def test_intra_run_checkpoint_is_cleaned_up_after_restore(tmp_path: Path):
     benchmark gate runs. After the run it is redundant (before.py is the
     canonical rollback artifact) and must be removed so proposal folders
     don't accumulate duplicated bytes per attempt."""
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
-    bench_cmd = f"{sys.executable} -c \"print('METRIC: x 1')\""
-    result = evaluate_proposal(
-        _config(tmp_path, target, after, benchmark_command=bench_cmd)
-    )
+    bench_cmd = f"{shlex.quote(sys.executable)} -c \"print('METRIC: x 1')\""
+    result = evaluate_proposal(_config(tmp_path, target, after, benchmark_command=bench_cmd))
     assert (result.folder / "before.py").exists()
     assert not (result.folder / "checkpoint.py").exists()
 
 
 def test_test_gate_integration_rejects_failing_tests(tmp_path: Path):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
-    failing_cmd = f"{sys.executable} -c \"import sys; sys.exit(1)\""
-    result = evaluate_proposal(
-        _config(tmp_path, target, after, test_command=failing_cmd)
-    )
+    failing_cmd = f'{shlex.quote(sys.executable)} -c "import sys; sys.exit(1)"'
+    result = evaluate_proposal(_config(tmp_path, target, after, test_command=failing_cmd))
     assert result.decision == "reject"
     assert target.read_text() != after  # rollback happened
 
 
+def test_benchmark_gate_integration_rejects_nonzero_exit(tmp_path: Path):
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
+    before = target.read_text()
+    after = before.replace("return v * 2", "return v + v")
+    failing_cmd = f'{shlex.quote(sys.executable)} -c "import sys; sys.exit(7)"'
+    result = evaluate_proposal(_config(tmp_path, target, after, benchmark_command=failing_cmd))
+    assert result.decision == "reject"
+    assert "benchmark gate failed" in result.reason
+    assert target.read_text() == before
+
+
 def test_metrics_json_contains_expected_keys(tmp_path: Path):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after = target.read_text().replace("return v * 2", "return v + v")
     result = evaluate_proposal(_config(tmp_path, target, after))
     metrics = json.loads((result.folder / "metrics.json").read_text())
@@ -235,21 +235,23 @@ def test_metrics_json_contains_expected_keys(tmp_path: Path):
 
 
 def test_cli_evaluate_reports_decision(tmp_path: Path, capsys):
-    target = _target_file(
-        tmp_path, "def double(v: int) -> int:\n    return v * 2\n"
-    )
+    target = _target_file(tmp_path, "def double(v: int) -> int:\n    return v * 2\n")
     after_path = tmp_path / "after.py"
-    after_path.write_text(
-        target.read_text().replace("return v * 2", "return v + v")
+    after_path.write_text(target.read_text().replace("return v * 2", "return v + v"))
+    exit_code = cli_main(
+        [
+            "evaluate",
+            str(target),
+            "--after",
+            str(after_path),
+            "--proposals-dir",
+            str(tmp_path / "proposals"),
+            "--ledger",
+            str(tmp_path / "ledger.jsonl"),
+            "--merge-mode",
+            "auto",
+        ]
     )
-    exit_code = cli_main([
-        "evaluate",
-        str(target),
-        "--after", str(after_path),
-        "--proposals-dir", str(tmp_path / "proposals"),
-        "--ledger", str(tmp_path / "ledger.jsonl"),
-        "--merge-mode", "auto",
-    ])
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "decision:" in captured.out
@@ -261,24 +263,34 @@ def test_cli_rollback_restores_from_proposal(tmp_path: Path, capsys):
     target = _target_file(tmp_path, body)
     original_bytes = target.read_bytes()
     after_path = tmp_path / "after.py"
-    after_path.write_text(
-        target.read_text().replace("return v * 2", "return v + v")
+    after_path.write_text(target.read_text().replace("return v * 2", "return v + v"))
+    cli_main(
+        [
+            "evaluate",
+            str(target),
+            "--after",
+            str(after_path),
+            "--proposals-dir",
+            str(tmp_path / "proposals"),
+            "--ledger",
+            str(tmp_path / "ledger.jsonl"),
+            "--merge-mode",
+            "auto",
+        ]
     )
-    cli_main([
-        "evaluate",
-        str(target),
-        "--after", str(after_path),
-        "--proposals-dir", str(tmp_path / "proposals"),
-        "--ledger", str(tmp_path / "ledger.jsonl"),
-        "--merge-mode", "auto",
-    ])
     assert target.read_bytes() != original_bytes
     ledger_entries = read_ledger(tmp_path / "ledger.jsonl")
     proposal_id = ledger_entries[-1]["proposal_id"]
     module = ledger_entries[-1]["module"]
-    exit_code = cli_main([
-        "rollback", module, proposal_id, str(target),
-        "--proposals-dir", str(tmp_path / "proposals"),
-    ])
+    exit_code = cli_main(
+        [
+            "rollback",
+            module,
+            proposal_id,
+            str(target),
+            "--proposals-dir",
+            str(tmp_path / "proposals"),
+        ]
+    )
     assert exit_code == 0
     assert target.read_bytes() == original_bytes

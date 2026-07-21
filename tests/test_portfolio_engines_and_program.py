@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import shlex
 import sys
 from pathlib import Path
 
 import pytest
 
+from code_covenant.piranha.utility_engine import UtilityMutationEngine
 from code_covenant.portfolio.engines import (
     EngineContext,
     ShellEngine,
@@ -14,6 +16,8 @@ from code_covenant.portfolio.engines import (
 )
 from code_covenant.portfolio.llm_engines import ClaudeCodeEngine, CodexEngine
 from code_covenant.portfolio.program import program_for_cpc
+
+_PY = shlex.quote(sys.executable)
 
 
 def _ctx(tmp_path: Path, target: Path, before: str, cpc: dict) -> EngineContext:
@@ -45,11 +49,7 @@ def test_shell_engine_reads_after_file_after_subprocess(tmp_path: Path):
     script = _write_optimizer(tmp_path)
     target = tmp_path / "target.py"
     target.write_text("def double(value: int) -> int:\n    return value * 2\n")
-    engine = ShellEngine(
-        command_template=(
-            f'{sys.executable} {script} --before {{before}} --after {{after}}'
-        )
-    )
+    engine = ShellEngine(command_template=(f"{_PY} {script} --before {{before}} --after {{after}}"))
     result = engine.propose(_ctx(tmp_path, target, target.read_text(), {"module": "demo"}))
     assert result.ok, result.error
     assert result.after_source is not None
@@ -59,7 +59,7 @@ def test_shell_engine_reads_after_file_after_subprocess(tmp_path: Path):
 
 def test_shell_engine_reports_missing_after_file(tmp_path: Path):
     # Exit 0 but never write the after file.
-    engine = ShellEngine(command_template=f'{sys.executable} -c "pass"')
+    engine = ShellEngine(command_template=f'{_PY} -c "pass"')
     target = tmp_path / "target.py"
     target.write_text("def foo(): pass\n")
     result = engine.propose(_ctx(tmp_path, target, target.read_text(), {}))
@@ -68,9 +68,7 @@ def test_shell_engine_reports_missing_after_file(tmp_path: Path):
 
 
 def test_shell_engine_surfaces_nonzero_exit(tmp_path: Path):
-    engine = ShellEngine(
-        command_template=f'{sys.executable} -c "import sys; sys.exit(2)"'
-    )
+    engine = ShellEngine(command_template=f'{_PY} -c "import sys; sys.exit(2)"')
     target = tmp_path / "target.py"
     target.write_text("def foo(): pass\n")
     result = engine.propose(_ctx(tmp_path, target, target.read_text(), {}))
@@ -88,9 +86,7 @@ def test_shell_engine_rejects_unknown_placeholder(tmp_path: Path):
 
 
 def test_codex_engine_delegates_to_shell(tmp_path: Path):
-    engine = CodexEngine(
-        command_template=f'{sys.executable} -c "print(\\"codex-output\\")"'
-    )
+    engine = CodexEngine(command_template=f'{_PY} -c "print(\\"codex-output\\")"')
     target = tmp_path / "target.py"
     target.write_text("def f(): pass\n")
     result = engine.propose(_ctx(tmp_path, target, target.read_text(), {}))
@@ -99,9 +95,7 @@ def test_codex_engine_delegates_to_shell(tmp_path: Path):
 
 
 def test_claude_code_engine_delegates_to_shell(tmp_path: Path):
-    engine = ClaudeCodeEngine(
-        command_template=f'{sys.executable} -c "print(\\"claude-output\\")"'
-    )
+    engine = ClaudeCodeEngine(command_template=f'{_PY} -c "print(\\"claude-output\\")"')
     target = tmp_path / "target.py"
     target.write_text("def f(): pass\n")
     result = engine.propose(_ctx(tmp_path, target, target.read_text(), {}))
@@ -111,7 +105,7 @@ def test_claude_code_engine_delegates_to_shell(tmp_path: Path):
 
 def test_shell_engine_stdout_mode_returns_captured_output(tmp_path: Path):
     engine = ShellEngine(
-        command_template=f'{sys.executable} -c "print(\\"from-stdout\\")"',
+        command_template=f'{_PY} -c "print(\\"from-stdout\\")"',
         output_mode="stdout",
     )
     target = tmp_path / "target.py"
@@ -123,7 +117,7 @@ def test_shell_engine_stdout_mode_returns_captured_output(tmp_path: Path):
 
 def test_shell_engine_stdout_mode_fails_on_empty_output(tmp_path: Path):
     engine = ShellEngine(
-        command_template=f'{sys.executable} -c "pass"',
+        command_template=f'{_PY} -c "pass"',
         output_mode="stdout",
     )
     target = tmp_path / "target.py"
@@ -135,12 +129,9 @@ def test_shell_engine_stdout_mode_fails_on_empty_output(tmp_path: Path):
 
 def test_make_engine_returns_expected_types():
     assert isinstance(make_engine("shell", command_template="echo hi"), ShellEngine)
-    assert isinstance(
-        make_engine("codex", command_template="codex exec"), CodexEngine
-    )
-    assert isinstance(
-        make_engine("claude-code", command_template="claude -p"), ClaudeCodeEngine
-    )
+    assert isinstance(make_engine("codex", command_template="codex exec"), CodexEngine)
+    assert isinstance(make_engine("claude-code", command_template="claude -p"), ClaudeCodeEngine)
+    assert isinstance(make_engine("utility"), UtilityMutationEngine)
 
 
 def test_make_engine_codex_requires_command_template():

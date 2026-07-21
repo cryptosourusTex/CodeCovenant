@@ -62,9 +62,7 @@ class ScopeFilter:
     min_risk: str | None = None
 
 
-def apply_scope(
-    targets: list[TargetRecord], scope: ScopeFilter | None
-) -> list[TargetRecord]:
+def apply_scope(targets: list[TargetRecord], scope: ScopeFilter | None) -> list[TargetRecord]:
     """Return the subset of targets that pass every active scope rule."""
     if scope is None:
         return list(targets)
@@ -95,11 +93,11 @@ def _module_matches(target: TargetRecord, patterns: list[str]) -> bool:
     return any(fnmatch.fnmatchcase(target.module, pattern) for pattern in patterns)
 
 
-def _risk_within(
-    target: TargetRecord, min_risk: str | None, max_risk: str | None
-) -> bool:
-    risk = _cpc_field(target, "risk_level") or "low"
-    rank = _RISK_ORDER.get(risk, 0)
+def _risk_within(target: TargetRecord, min_risk: str | None, max_risk: str | None) -> bool:
+    risk = _cpc_field(target, "risk_level")
+    # Unknown or missing risk is not evidence of low risk. Fail closed at the
+    # top of the ordering so bounded mutation scopes exclude it.
+    rank = _RISK_ORDER.get(risk, _RISK_ORDER["critical"])
     if min_risk and rank < _RISK_ORDER.get(min_risk, 0):
         return False
     if max_risk and rank > _RISK_ORDER.get(max_risk, 3):

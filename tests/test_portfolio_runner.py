@@ -5,11 +5,18 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from code_covenant.gate.ledger import read_ledger
-from code_covenant.portfolio.engines import ShellEngine
+from code_covenant.gate.ledger import append_ledger_entry, read_ledger
+from code_covenant.piranha.policy import UtilityPolicy
+from code_covenant.piranha.utility_engine import UtilityMutationEngine
+from code_covenant.portfolio.engines import EngineContext, ScriptedEngine, ShellEngine
 from code_covenant.portfolio.inventory import load_targets
-from code_covenant.portfolio.runner import PortfolioConfig, run_portfolio
+from code_covenant.portfolio.runner import (
+    PortfolioConfig,
+    _feedback_for_target,
+    run_portfolio,
+)
 from code_covenant.portfolio.scope import ScopeFilter
 from code_covenant.tools.portfolio import main as cli_main
 
@@ -85,9 +92,7 @@ def _config(tmp_path: Path, **overrides) -> PortfolioConfig:
     source = _seed_project(tmp_path)
     optimizer = _write_optimizer(tmp_path)
     engine = ShellEngine(
-        command_template=(
-            f"{sys.executable} {optimizer} --before {{before}} --after {{after}}"
-        )
+        command_template=(f"{sys.executable} {optimizer} --before {{before}} --after {{after}}")
     )
     defaults = dict(
         source_root=source,
@@ -118,6 +123,101 @@ def test_runner_merges_clean_proposals_under_auto(tmp_path: Path):
     assert "merge" in decisions
 
 
+def test_runner_utility_policy_confinement_cannot_be_disabled(tmp_path: Path, monkeypatch):
+    source = _seed_project(tmp_path)
+    contexts = []
+    proposal_configs = []
+
+    def _propose(ctx):
+        contexts.append(ctx)
+        return ctx.before_source
+
+    def _evaluate(proposal_config):
+        proposal_configs.append(proposal_config)
+        return SimpleNamespace(
+            proposal_id="captured-proposal",
+            decision="review",
+            reason="captured",
+            risk_grade="low",
+            metrics={},
+            constraint_grades=[],
+        )
+
+    monkeypatch.setattr("code_covenant.portfolio.runner.evaluate_proposal", _evaluate)
+    config = PortfolioConfig(
+        source_root=source,
+        output_dir=tmp_path / "out",
+        proposals_dir=tmp_path / "out" / "proposals",
+        ledger_path=tmp_path / "out" / "ledger.jsonl",
+        engine=ScriptedEngine(_propose),
+        max_attempts=1,
+        utility_policy=UtilityPolicy(require_process_confinement=True),
+        require_process_confinement=False,
+    )
+
+    run_portfolio(config)
+
+    assert contexts[0].require_confinement is True
+    assert proposal_configs[0].require_process_confinement is True
+
+
+def test_feedback_keeps_all_seen_hashes_beyond_rich_limit(tmp_path: Path):
+    source = _cpc_block("demo.many") + "\n".join(
+        f"def check_{index}(value: object) -> bool:\n"
+        "    if value:\n"
+        "        return True\n"
+        "    return False\n"
+        for index in range(22)
+    )
+    target = tmp_path / "many.py"
+    target.write_text(source, encoding="utf-8")
+    context = EngineContext(
+        target_path=target,
+        before_source=source,
+        cpc={"module": "demo.many"},
+        program="simplify all branches",
+        workdir=tmp_path / "work",
+    )
+    engine = UtilityMutationEngine()
+    candidates = engine.candidates(context)
+    assert len(candidates) == 22
+
+    ledger_path = tmp_path / "ledger.jsonl"
+    for index, candidate in enumerate(candidates[:21]):
+        append_ledger_entry(
+            ledger_path,
+            {
+                "module": "demo.many",
+                "proposal_id": f"proposal-{index:02d}",
+                "decision": "reject",
+                "reason": "behavior oracle rejected candidate",
+                "mutation": {
+                    "candidate_hash": candidate.candidate_hash,
+                    "source_hash": candidate.source_hash,
+                },
+            },
+        )
+
+    feedback = _feedback_for_target(
+        ledger_path,
+        "demo.many",
+        source_hash=candidates[0].source_hash,
+    )
+    rich_feedback = [item for item in feedback if item.get("proposal_id")]
+    seen_summary = next(
+        item for item in feedback if item.get("feedback_kind") == "seen-candidate-hashes"
+    )
+    context.feedback = feedback
+    result = engine.propose(context)
+
+    assert len(rich_feedback) == 20
+    assert set(seen_summary["seen_candidate_hashes"]) == {
+        candidate.candidate_hash for candidate in candidates[:21]
+    }
+    assert result.ok, result.error
+    assert result.extra["candidate_hash"] == candidates[21].candidate_hash
+
+
 def test_runner_writes_three_artifacts(tmp_path: Path):
     config = _config(tmp_path, max_attempts=2)
     result = run_portfolio(config)
@@ -141,9 +241,7 @@ def test_runner_stops_at_duration(tmp_path: Path):
 
 def test_runner_records_engine_failures_as_dimension(tmp_path: Path):
     _seed_project(tmp_path)
-    engine = ShellEngine(
-        command_template=f'{sys.executable} -c "import sys; sys.exit(1)"'
-    )
+    engine = ShellEngine(command_template=f'{sys.executable} -c "import sys; sys.exit(1)"')
     config = PortfolioConfig(
         source_root=tmp_path / "source",
         output_dir=tmp_path / "out",
@@ -205,27 +303,38 @@ def test_heatmap_json_shape_is_stable(tmp_path: Path):
 def test_cli_portfolio_main_runs_and_exits_zero(tmp_path: Path, capsys):
     source = _seed_project(tmp_path)
     optimizer = _write_optimizer(tmp_path)
-    exit_code = cli_main([
-        str(source),
-        "--output", str(tmp_path / "out"),
-        "--engine", "shell",
-        "--engine-command",
-        f"{sys.executable} {optimizer} --before {{before}} --after {{after}}",
-        "--duration", "30",
-        "--max-attempts", "2",
-        "--merge-mode", "auto",
-    ])
+    exit_code = cli_main(
+        [
+            str(source),
+            "--output",
+            str(tmp_path / "out"),
+            "--engine",
+            "shell",
+            "--engine-command",
+            f"{sys.executable} {optimizer} --before {{before}} --after {{after}}",
+            "--duration",
+            "30",
+            "--max-attempts",
+            "2",
+            "--merge-mode",
+            "auto",
+        ]
+    )
     captured = capsys.readouterr()
     assert exit_code == 0
     assert "brief:" in captured.out
 
 
 def test_cli_rejects_unknown_source(tmp_path: Path, capsys):
-    exit_code = cli_main([
-        str(tmp_path / "nowhere"),
-        "--engine", "shell",
-        "--engine-command", "echo hi",
-    ])
+    exit_code = cli_main(
+        [
+            str(tmp_path / "nowhere"),
+            "--engine",
+            "shell",
+            "--engine-command",
+            "echo hi",
+        ]
+    )
     assert exit_code == 2
 
 

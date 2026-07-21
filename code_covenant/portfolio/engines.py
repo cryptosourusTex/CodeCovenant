@@ -65,6 +65,10 @@ class EngineContext:
     program: str
     workdir: Path
     timeout_s: float = 120.0
+    attempt_index: int = 0
+    feedback: tuple[dict[str, Any], ...] = ()
+    require_confinement: bool = False
+    allow_network: bool = False
 
 
 @dataclass
@@ -83,7 +87,8 @@ class EngineResult:
 class Engine(Protocol):
     """Any callable that turns an EngineContext into an EngineResult."""
 
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def propose(self, ctx: EngineContext) -> EngineResult: ...
 
@@ -105,22 +110,22 @@ class ShellEngine:
 
     def propose(self, ctx: EngineContext) -> EngineResult:
         start = time.perf_counter()
-        ctx.workdir.mkdir(parents=True, exist_ok=True)
-        before_path = ctx.workdir / "before.py"
-        cpc_path = ctx.workdir / "cpc.json"
-        program_path = ctx.workdir / "program.md"
-        after_path = ctx.workdir / "after.py"
-        before_path.write_text(ctx.before_source, encoding="utf-8")
-        cpc_path.write_text(json.dumps(ctx.cpc, indent=2), encoding="utf-8")
-        program_path.write_text(ctx.program, encoding="utf-8")
         try:
+            ctx.workdir.mkdir(parents=True, exist_ok=True)
+            before_path = _scratch_path(ctx.workdir, "before.py")
+            cpc_path = _scratch_path(ctx.workdir, "cpc.json")
+            program_path = _scratch_path(ctx.workdir, "program.md")
+            after_path = _scratch_path(ctx.workdir, "after.py")
+            before_path.write_text(ctx.before_source, encoding="utf-8")
+            cpc_path.write_text(json.dumps(ctx.cpc, indent=2), encoding="utf-8")
+            program_path.write_text(ctx.program, encoding="utf-8")
             rendered = self.command_template.format(
-                target=str(ctx.target_path),
-                before=str(before_path),
-                after=str(after_path),
-                cpc=str(cpc_path),
-                program=str(program_path),
-                workdir=str(ctx.workdir),
+                target=shlex.quote(str(ctx.target_path)),
+                before=shlex.quote(str(before_path)),
+                after=shlex.quote(str(after_path)),
+                cpc=shlex.quote(str(cpc_path)),
+                program=shlex.quote(str(program_path)),
+                workdir=shlex.quote(str(ctx.workdir)),
             )
         except KeyError as exc:
             return EngineResult(
@@ -130,9 +135,15 @@ class ShellEngine:
                 error=f"unknown placeholder in command template: {exc}",
                 prompt_id=_prompt_id(self.command_template),
             )
-        return self._invoke_and_read(
-            rendered, after_path, ctx, start
-        )
+        except OSError as exc:
+            return EngineResult(
+                ok=False,
+                after_source=None,
+                duration_s=time.perf_counter() - start,
+                error=f"engine scratch setup failed: {exc}",
+                prompt_id=_prompt_id(self.command_template),
+            )
+        return self._invoke_and_read(rendered, after_path, ctx, start)
 
     def _invoke_and_read(
         self,
@@ -153,16 +164,34 @@ class ShellEngine:
                 prompt_id=prompt_id,
             )
         try:
-            completed = subprocess.run(  # noqa: S603
-                argv,
-                cwd=str(ctx.workdir),
-                capture_output=True,
-                text=True,
-                timeout=ctx.timeout_s,
-                env=self.env,
-                check=False,
-            )
-        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            if ctx.require_confinement:
+                from code_covenant.piranha.execution import (
+                    ConfinementPolicy,
+                    run_confined,
+                )
+
+                completed = run_confined(
+                    argv,
+                    cwd=ctx.workdir,
+                    timeout_s=ctx.timeout_s,
+                    policy=ConfinementPolicy(
+                        read_roots=(ctx.workdir,),
+                        write_root=ctx.workdir,
+                        allow_network=ctx.allow_network,
+                        extra_env=self.env or {},
+                    ),
+                )
+            else:
+                completed = subprocess.run(  # noqa: S603
+                    argv,
+                    cwd=str(ctx.workdir),
+                    capture_output=True,
+                    text=True,
+                    timeout=ctx.timeout_s,
+                    env=self.env,
+                    check=False,
+                )
+        except (FileNotFoundError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             return EngineResult(
                 ok=False,
                 after_source=None,
@@ -179,9 +208,7 @@ class ShellEngine:
                 prompt_id=prompt_id,
                 raw_output=completed.stdout,
             )
-        return self._read_output(
-            after_path, completed.stdout, prompt_id, start
-        )
+        return self._read_output(after_path, completed.stdout, prompt_id, start)
 
     def _read_output(
         self,
@@ -215,7 +242,38 @@ class ShellEngine:
                 prompt_id=prompt_id,
                 raw_output=stdout,
             )
-        after_source = after_path.read_text(encoding="utf-8")
+        if after_path.is_symlink() or not after_path.is_file() or after_path.stat().st_nlink != 1:
+            return EngineResult(
+                ok=False,
+                after_source=None,
+                duration_s=time.perf_counter() - start,
+                error="engine after-source must be a regular, singly-linked file",
+                prompt_id=prompt_id,
+                raw_output=stdout,
+            )
+        try:
+            after_path.resolve().relative_to(after_path.parent.resolve())
+            if after_path.stat().st_size > 2 * 1024 * 1024:
+                raise OSError("engine after-source exceeds 2 MiB")
+            after_source = after_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError, ValueError) as exc:
+            return EngineResult(
+                ok=False,
+                after_source=None,
+                duration_s=time.perf_counter() - start,
+                error=f"could not safely read engine after-source: {exc}",
+                prompt_id=prompt_id,
+                raw_output=stdout,
+            )
+        if not after_source:
+            return EngineResult(
+                ok=False,
+                after_source=None,
+                duration_s=time.perf_counter() - start,
+                error="engine produced an empty after-source file",
+                prompt_id=prompt_id,
+                raw_output=stdout,
+            )
         return EngineResult(
             ok=True,
             after_source=after_source,
@@ -288,12 +346,49 @@ def make_engine(
         if not command_template:
             raise ValueError("claude-code engine requires a command_template")
         mode = output_mode or "stdout"
-        return ClaudeCodeEngine(
-            command_template=command_template, output_mode=mode
+        return ClaudeCodeEngine(command_template=command_template, output_mode=mode)
+    if kind == "model":
+        # The model-driven engine. From the factory/CLI it is backed by a real
+        # LLM CLI (via ClaudeCodeEngine) — no fake default template. For the
+        # offline/deterministic verifier, construct ModelEngine directly with an
+        # in-process proposer (see portfolio.model_engine).
+        if not command_template:
+            raise ValueError(
+                "model engine requires a command_template (the LLM CLI that "
+                "drives proposals); for an offline/deterministic proposer, "
+                "construct ModelEngine(proposer=...) directly"
+            )
+        from code_covenant.portfolio.model_engine import (
+            ModelEngine,
+            llm_cli_proposer,
         )
+
+        mode = output_mode or "stdout"
+        return ModelEngine(
+            proposer=llm_cli_proposer(command_template, output_mode=mode),
+            prompt_label="model-cli",
+        )
+    if kind == "utility":
+        if command_template:
+            raise ValueError("utility engine does not accept a command_template")
+        from code_covenant.piranha.utility_engine import UtilityMutationEngine
+
+        return UtilityMutationEngine()
     raise ValueError(f"unknown engine kind: {kind!r}")
 
 
 def _prompt_id(template: str) -> str:
     digest = hashlib.sha256(template.encode("utf-8")).hexdigest()
     return digest[:12]
+
+
+def _scratch_path(workdir: Path, name: str) -> Path:
+    path = workdir / name
+    if path.exists() and path.is_symlink():
+        raise OSError(f"scratch path is a symlink: {path}")
+    if path.exists() and not path.is_file():
+        raise OSError(f"scratch path is not a regular file: {path}")
+    if path.exists() and path.stat().st_nlink != 1:
+        raise OSError(f"scratch path has unexpected hard links: {path}")
+    path.parent.resolve().relative_to(workdir.resolve())
+    return path
