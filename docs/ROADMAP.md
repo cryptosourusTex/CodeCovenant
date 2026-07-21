@@ -1,6 +1,6 @@
 # Roadmap — Code Covenant
 
-Private build. No market pressure. Ship nothing until the tool runs on itself.
+Built with no market pressure: nothing shipped until the tool ran on itself.
 
 Numbering follows the canonical Phase list.
 
