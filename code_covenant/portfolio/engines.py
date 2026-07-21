@@ -87,7 +87,8 @@ class EngineResult:
 class Engine(Protocol):
     """Any callable that turns an EngineContext into an EngineResult."""
 
-    name: str
+    @property
+    def name(self) -> str: ...
 
     def propose(self, ctx: EngineContext) -> EngineResult: ...
 

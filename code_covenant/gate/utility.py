@@ -524,15 +524,15 @@ def _import_aliases(tree: ast.AST) -> dict[str, str]:
                 assignments.append((node.target.id, node.value))
     for _ in range(len(assignments) + 1):
         changed = False
-        for target, value in assignments:
+        for bound_name, value in assignments:
             if isinstance(value, (ast.Name, ast.Attribute)):
                 resolved = _qualified_name(value, aliases)
             elif isinstance(value, (ast.Call, ast.Lambda)):
-                resolved = f"__dynamic_callable__.{target}"
+                resolved = f"__dynamic_callable__.{bound_name}"
             else:
                 continue
-            if resolved and aliases.get(target) != resolved:
-                aliases[target] = resolved
+            if resolved and aliases.get(bound_name) != resolved:
+                aliases[bound_name] = resolved
                 changed = True
         if not changed:
             break

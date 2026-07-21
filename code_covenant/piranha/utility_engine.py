@@ -519,7 +519,7 @@ def _returned_bool(statement: ast.stmt) -> bool | None:
     value = statement.value
     if not isinstance(value, ast.Constant) or type(value.value) is not bool:
         return None
-    return cast(bool, value.value)
+    return value.value
 
 
 def _returned_name(statement: ast.stmt) -> str | None:

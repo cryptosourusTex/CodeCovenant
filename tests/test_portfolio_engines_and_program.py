@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from code_covenant.piranha.utility_engine import UtilityMutationEngine
 from code_covenant.portfolio.engines import (
     EngineContext,
     ShellEngine,
@@ -130,6 +131,7 @@ def test_make_engine_returns_expected_types():
     assert isinstance(make_engine("shell", command_template="echo hi"), ShellEngine)
     assert isinstance(make_engine("codex", command_template="codex exec"), CodexEngine)
     assert isinstance(make_engine("claude-code", command_template="claude -p"), ClaudeCodeEngine)
+    assert isinstance(make_engine("utility"), UtilityMutationEngine)
 
 
 def test_make_engine_codex_requires_command_template():

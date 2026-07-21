@@ -204,7 +204,8 @@ def _scenario_planted_wins(tmp: Path) -> None:
     )
     champ_id = merged[0].get("proposal_id")
     entry = result.champion_table.entries.get("demo.alpha")
-    _check(entry is not None, "no champion entry for demo.alpha")
+    if entry is None:
+        raise _Fail("no champion entry for demo.alpha")
     _check(
         entry.champion_proposal_id == champ_id,
         f"champion {entry.champion_proposal_id!r} != merged {champ_id!r}",
@@ -279,7 +280,8 @@ def _scenario_null_demoted(tmp: Path) -> None:
     _check(len(merged) == 1, f"expected exactly one merge (the improver), got {len(merged)}")
     _check(len(reviewed) >= 1, "null variant was not demoted to review")
     entry = result.champion_table.entries.get("demo.alpha")
-    _check(entry is not None, "no champion entry for demo.alpha")
+    if entry is None:
+        raise _Fail("no champion entry for demo.alpha")
     _check(
         entry.champion_proposal_id == merged[0].get("proposal_id"),
         "the null variant took the champion slot (must not)",
